@@ -166,11 +166,11 @@ Các công cụ có sẵn (bạn YÊU CẦU gọi bằng cách trả về JSON a
         f"4. Hỏi về lương/thu nhập của một người → gọi get_salary với profile_name là tên người đó. Có thể kèm fields (danh sách trường) hoặc preset (\"all\", \"tao bang luong\", \"bien dong luong\", \"lan len luong gan nhat\"). AI sẽ tự tìm theo tên hiển thị hoặc username.\n"
         f"5. Hỏi danh sách đề tài → gọi query_finance_data (action='list').\n"
         f"6. Hỏi quy định → gọi search_knowledge.\n"
-        f"5. Trả về CHỈ duy nhất một đối tượng JSON:\n"
+        f"7. Trả về CHỈ duy nhất một đối tượng JSON:\n"
         f'   {{"action": "ten_cong_cu", "args": {{...}}}}\n'
         f"   hoặc\n"
         f'   {{"action": "final", "answer": "câu trả lời cuối cùng cho user"}}\n'
-        f"6. Không được kèm markdown, không được giải thích thêm ngoài JSON.\n"
+        f"8. Không được kèm markdown, không được giải thích thêm ngoài JSON.\n"
         f"--- Tiếng Việt, ngắn gọn, chính xác ---\n"
     )
 
@@ -209,9 +209,6 @@ def _handle_chat(user_q: str, db_prompt: str, hist_text: str = "") -> str:
         return "Xin chào! Tôi có thể giúp gì cho bạn?"
 
 
-# ============================================================
-# LUỒNG 2: RETRIEVE — chỉ truy xuất dữ liệu từ Supabase
-# ============================================================
 def _list_accessible_profiles(allowed: list) -> list:
     m = load_name_mapping()
     profiles = _load_many_cached(list(allowed)) if allowed else {}
@@ -249,6 +246,8 @@ def _handle_retrieve(action: str, args: dict, ctx_info: dict,
     own_profile = ctx_info["own_profile"]
     allowed_profiles = ctx_info["allowed_profiles"]
     can_finance = ctx_info["can_finance"]
+    username = ctx_info["username"]
+    user_record = ctx_info.get("user_record", {})
 
     result = {}
     status = None
@@ -453,7 +452,11 @@ def _synthesize_retrieve_answer(user_q: str, action: str, result: dict,
     except Exception:
         pass
 
-    return json.dumps(result, ensure_ascii=False)
+    # Nếu kết quả là lỗi (ví dụ: không nhận diện công cụ), trả về thông báo thân thiện
+    if isinstance(result, dict) and result.get("error"):
+        return f"ℹ️ {result['error']}"
+
+    return "ℹ️ Hệ thống chưa xử lý được yêu cầu này."
 # ============================================================
 # LUỒNG 3: FILE — xử lý file người dùng gửi (docx/xlsx/pdf)
 # ============================================================
@@ -572,18 +575,28 @@ def _handle_file(user_q: str, file_bytes: bytes, filename: str,
     )
 
     if matched_key and can_write:
-        final, changes = merge_and_save(matched_key, extracted, overwrite=False)
-        p_used = matched_key
-        status = "updated"
-        answer = (
-            f"✅ Đã phân tích file '{filename}' và cập nhật hồ sơ **{matched_key}**\n"
-            f"• Độ tin cậy khớp: {confidence}\n"
-            f"• Trường mới thêm: {len(changes.get('added', {}))}\n"
-            f"• Trường cập nhật: {len(changes.get('updated', {}))}\n"
-            f"• Trường nối thêm: {len(changes.get('appended', {}))}\n\n"
-            f"Bạn có thể xem chi tiết hồ sơ này ở trang hồ sơ cá nhân."
+        # Không lưu ngay -> lưu chờ xác nhận từ người dùng qua chat
+        st.session_state["_pending_profile_update"] = {
+            "extracted": extracted,
+            "matched_key": matched_key,
+            "filename": filename,
+            "confidence": confidence,
+        }
+        extracted_name = (
+            extracted.get("ho_va_ten")
+            or extracted.get("ho_ten")
+            or extracted.get("full_name")
+            or ""
         )
-        return (answer, used, p_used, status)
+        answer = (
+            f"📄 Đã trích xuất được **{len(extracted)} trường** từ file '{filename}'.\n"
+            f"• Độ tin cậy khớp hồ sơ: {confidence}\n"
+            f"• Hồ sơ khớp: **{matched_key}**\n"
+            f"• Họ tên trong tài liệu: **{extracted_name or 'không rõ'}**\n\n"
+            f"Bạn có muốn **bổ sung thông tin này vào hồ sơ {matched_key}** không?\n"
+            f"Trả lời **'có'** để đồng ý, hoặc **'không'** để hủy."
+        )
+        return (answer, used, matched_key, "pending_confirm")
 
     elif matched_key and not can_write:
         p_used = matched_key
@@ -628,8 +641,41 @@ def chat_with_ai(user_q, allowed_profiles, username, user_record,
         "allowed_profiles": allowed_profiles or [],
         "can_finance": can_finance,
         "username": username,
+        "user_record": user_record or {},
     }
     all_existing = get_all_existing_profiles()
+
+    # ====== XỬ LÝ XÁC NHẬN BỔ SUNG HỒ SƠ TỪ FILE ======
+    pending = st.session_state.get("_pending_profile_update")
+    if pending and user_q:
+        uq = user_q.strip().lower()
+        if uq in (
+            "có", "co", "đồng ý", "dong y", "ok", "chấp nhận", "chap nhan",
+            "đồng ý bổ sung", "dong y bo sung", "chấp nhận bổ sung", "chap nhan bo sung",
+        ):
+            extracted = pending.get("extracted", {})
+            matched_key = pending.get("matched_key")
+            filename = pending.get("filename", "file")
+            confidence = pending.get("confidence", "")
+            final, changes = merge_and_save(matched_key, extracted, overwrite=False)
+            st.session_state.pop("_pending_profile_update", None)
+            answer = (
+                f"✅ Đã cập nhật hồ sơ **{matched_key}** từ dữ liệu file '{filename}'\\n"
+                f"• Độ tin cậy khớp: {confidence}\\n"
+                f"• Trường mới thêm: {len(changes.get('added', {}))}\\n"
+                f"• Trường cập nhật: {len(changes.get('updated', {}))}\\n"
+                f"• Trường nối thêm: {len(changes.get('appended', {}))}\\n"
+            )
+            return answer, True, matched_key, "updated"
+        elif uq in (
+            "không", "khong", "từ chối", "tu choi", "hủy", "huy",
+            "bỏ qua", "bo qua", "không đồng ý", "khong dong y",
+        ):
+            st.session_state.pop("_pending_profile_update", None)
+            return (
+                f"❌ Đã hủy. Dữ liệu từ file '{pending.get('filename', 'file')}' không được lưu vào hồ sơ.",
+                False, None, "cancelled",
+            )
 
     # ====== XỬ LÝ LỆNH ADMIN QUA CHAT ======
     admin_result = _try_admin_command(user_q, role)

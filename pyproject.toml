@@ -1,0 +1,32 @@
+[project]
+name = "autofill"
+version = "2.0.1"
+description = "Hệ thống hồ sơ & AI Agent - Streamlit + Supabase"
+requires-python = ">=3.10"
+
+[dependency]
+streamlit = "==1.67.0"
+supabase = ">=2.0.0,<3.0.0"
+python-docx = ">=1.1.0,<2.0.0"
+bcrypt = ">=4.1.0,<5.0.0"
+mammoth = ">=1.6.0,<2.0.0"
+pandas = ">=2.2.0,<3.0.0"
+openpyxl = ">=3.1.0,<4.0.0"
+pdfplumber = ">=0.11.0,<0.12.0"
+pymupdf = ">=1.24.0,<2.0.0"
+google-genai = ">=1.0.0,<2.0.0"
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.select]
+E = ["E4", "E7", "E9"]
+F = ["F401", "F403", "F407", "F541", "F811", "F821", "F822", "F823", "F841"]
+I = ["I001"]
+
+[tool.ruff.ignore]
+E501 = []
+
+[tool.ruff.isort]
+known-first-party = ["supabase_adapter", "config", "storage", "security", "profile_service", "chat_agent", "user_service", "finance_service", "journal_service", "skill_manager", "nvidia_client", "ai_client", "finance_agent", "tool_registry", "docx_utils", "name_mapping", "form_templates", "knowledge_service"]

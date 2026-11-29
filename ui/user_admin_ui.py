@@ -1,14 +1,166 @@
 # ui/user_admin_ui.py
+import json
 import streamlit as st
-from config import UserContext, SYSTEM_TOOLS
+from config import UserContext, SYSTEM_TOOLS, DON_VI_PHONG_DANH_SACH, DON_VI_CONG_TAC_VIEN, DON_VI_CONG_TAC_TONG
 from user_service import (
     load_auth_config, admin_create_user, admin_update_user,
     admin_reset_password, admin_delete_user, validate_username,
-    lay_ds_key_co_luong, get_username_from_salary_key,
 )
 from storage import get_all_existing_profiles, load_json_from_db, save_json_to_db, load_user_profile, save_user_profile
-from security import hash_password
-from profile_service import sync_publications_index
+from security import hash_password, detect_name_from_data
+from profile_service import sync_publications_index, merge_and_save
+from docx_utils import extract_profile_document, smart_truncate, ScannedPdfError
+from ai_client import call_model_json, get_client
+
+
+def _extract_name_from_extracted(extracted: dict) -> str | None:
+    """Lấy họ tên từ dữ liệu trích xuất (ưu tiên ho_va_ten, fallback full_name/ho_ten)."""
+    if not isinstance(extracted, dict):
+        return None
+    return (
+        extracted.get("ho_va_ten")
+        or extracted.get("full_name")
+        or extracted.get("ho_ten")
+    )
+
+
+def _normalize_name(s: str | None) -> str:
+    if not s:
+        return ""
+    return str(s).strip().lower()
+
+
+def _render_upload_section(
+    ctx: UserContext,
+    target_username: str,
+    target_fullname: str | None,
+    key_prefix: str,
+    stage_key: str,
+) -> dict | None:
+    """
+    Render khung upload file CV/PDF/DOCX, trích xuất thông tin và kiểm tra fullname.
+    Trả về dict dữ liệu trích xuất nếu đã xác nhậnOK, hoặc None nếu chưa sẵn sàng lưu.
+    """
+    import streamlit as st
+
+    extracted = None
+
+    # Stage None: hiển thị nút upload
+    if st.session_state.get(stage_key) is None:
+        upf = st.file_uploader(
+            "📎 Tải lên file CV / Lý lịch (.docx, .pdf)",
+            type=["docx", "pdf"],
+            key=f"{key_prefix}_uploader",
+        )
+        if upf:
+            st.session_state[f"{key_prefix}_bytes"] = upf.getvalue()
+            st.session_state[f"{key_prefix}_name"] = upf.name
+            st.session_state[stage_key] = "processing"
+            st.rerun()
+        return None
+
+    # Stage processing: đọc file + gọi AI trích xuất
+    if st.session_state.get(stage_key) == "processing":
+        if not get_client():
+            st.error("⚠️ Chưa cấu hình GEMINI_API_KEY. Không thể trích xuất từ file.")
+            st.session_state[stage_key] = None
+            return None
+
+        prog = st.progress(10, text="📄 Đang đọc file...")
+        try:
+            raw_bytes = st.session_state.get(f"{key_prefix}_bytes")
+            filename = st.session_state.get(f"{key_prefix}_name", "profile.docx")
+            raw = smart_truncate(extract_profile_document(raw_bytes, filename))
+            prog.progress(30, text="🤖 AI đang trích xuất thông tin...")
+
+            prompt = (
+                "Trích xuất TOÀN BỘ thông tin cá nhân và khoa học từ văn bản sau thành JSON "
+                "(key viết thường, gạch dưới, tiếng Việt không dấu). Trường nào không có trong văn bản thì để null hoặc bỏ qua (KHÔNG ghi chữ 'không').\\n"
+                "Bắt buộc có:\\n"
+                "- 'ho_va_ten', 'hoc_ham', 'hoc_vi', 'chuc_vu', 'don_vi_cong_tac', 'ngay_sinh' (DD/MM/YYYY) nếu có.\\n"
+                "- 'huong_nghien_cuu': đoạn mô tả hướng nghiên cứu chính nếu có.\\n"
+                "- 'cong_bo': danh sách mảng các công trình/bài báo khoa học "
+                "(mỗi phần tử là dict {\"ten_bai_bao\", \"tac_gia\", \"tap_chi\", \"nam\"}).\\n"
+                "- 'de_tai': danh sách mảng các đề tài nghiên cứu "
+                "(mỗi phần tử là dict {\"ten_de_tai\", \"ma_so\", \"vai_tro\", \"thoi_gian\", \"trang_thai\"}).\\n\\n"
+                f'Văn bản:\\n\"\"\"{raw}\"\"\"'
+            )
+            jt = call_model_json(prompt, prog, 40, 95, label="🤖 Đang phân tích CV")
+            extracted = json.loads(jt)
+            prog.progress(100, text="✅ Hoàn tất trích xuất")
+
+            st.session_state[f"{key_prefix}_extracted"] = extracted
+            st.session_state[stage_key] = "review"
+            st.rerun()
+
+        except ScannedPdfError:
+            prog.empty()
+            st.warning(
+                "⚠️ **File PDF này là bản scan ảnh (không có lớp văn bản).**\\n\\n"
+                "👉 Vui lòng dùng [iLovePDF OCR PDF](https://www.ilovepdf.com/ocr-pdf) "
+                "(chọn ngôn ngữ **Vietnamese**) để tạo lớp văn bản trước khi upload lại."
+            )
+            if st.button("🔄 Chọn file khác", key=f"{key_prefix}_retry"):
+                st.session_state[stage_key] = None
+                st.rerun()
+            return None
+        except Exception as e:
+            prog.empty()
+            st.error(f"Lỗi đọc file: {e}")
+            st.session_state[stage_key] = None
+            return None
+
+    # Stage review: hiển thị dữ liệu trích xuất, kiểm tra fullname, nút xác nhận
+    if st.session_state.get(stage_key) == "review":
+        extracted = st.session_state.get(f"{key_prefix}_extracted") or {}
+        filename = st.session_state.get(f"{key_prefix}_name", "file")
+
+        st.success(f"✅ Trích xuất được **{len(extracted)} trường** từ '{filename}'.")
+
+        with st.expander("👁️ Xem dữ liệu trích xuất từ file", expanded=True):
+            st.json(extracted)
+
+        # Kiểm tra fullname
+        extracted_name = _extract_name_from_extracted(extracted)
+        target_name_norm = _normalize_name(target_fullname)
+        extracted_name_norm = _normalize_name(extracted_name)
+        name_mismatch = bool(target_name_norm and extracted_name_norm and target_name_norm != extracted_name_norm)
+
+        if name_mismatch:
+            st.error(
+                f"⚠️ **Họ tên trong tài liệu ({extracted_name or 'không rõ'}) khác với tên người dùng ({target_fullname or 'chưa có'}).**\\n"
+                "Nếu bạn vẫn muốn bổ sung thông tin từ tài liệu này vào hồ sơ, vui lòng xác nhận dưới đây."
+            )
+            confirm = st.button(
+                "✅ Xác nhận bổ sung dù họ tên khác",
+                key=f"{key_prefix}_confirm",
+                type="secondary",
+            )
+            if not confirm:
+                st.info("Dữ liệu từ file **chưa được lưu** vào hồ sơ cho đến khi bạn xác nhận.")
+                return None
+            # Đã confirm -> tiếp tục lưu bên dưới
+
+        # Nút áp dụng dữ liệu vào hồ sơ
+        c_apply, c_cancel = st.columns(2)
+        with c_apply:
+            if st.button("💾 Áp dụng vào hồ sơ", key=f"{key_prefix}_apply", type="primary"):
+                st.session_state[stage_key] = None
+                st.session_state.pop(f"{key_prefix}_bytes", None)
+                st.session_state.pop(f"{key_prefix}_name", None)
+                st.session_state.pop(f"{key_prefix}_extracted", None)
+                return extracted
+        with c_cancel:
+            if st.button("❌ Hủy", key=f"{key_prefix}_cancel"):
+                st.session_state[stage_key] = None
+                st.session_state.pop(f"{key_prefix}_bytes", None)
+                st.session_state.pop(f"{key_prefix}_name", None)
+                st.session_state.pop(f"{key_prefix}_extracted", None)
+                st.rerun()
+
+        return None
+
+    return None
 
 
 def render_user_admin_page(ctx: UserContext):
@@ -58,71 +210,166 @@ def render_user_admin_page(ctx: UserContext):
 
     # --- Tạo user mới ---
     with st.expander("➕ Tạo tài khoản mới", expanded=False):
-        prof_opts_new = ["(Không gán)"] + all_profiles
-        selected_prof_new = st.selectbox(
-            "Chọn hồ sơ gán (gõ tên để tìm):", options=prof_opts_new, index=0,
-            key="new_user_select_prof",
-            format_func=lambda k: "(Không gán)" if k == "(Không gán)" else _prof_label(k),
-        )
-        if selected_prof_new and selected_prof_new != "(Không gán)":
-            st.caption(f"✅ Đã chọn: {selected_prof_new}")
-        else:
-            st.caption("⚪ Chưa chọn hồ sơ (sẽ tự động theo username)")
+        # Thông tin cơ bản
+        c1, c2 = st.columns(2)
+        new_u = c1.text_input("Tên đăng nhập *", key="new_user_u")
+        new_pw = c2.text_input("Mật khẩu *", type="password", key="new_user_pw")
+        c3, c4 = st.columns(2)
+        new_fullname = c3.text_input("Họ và tên", key="new_user_fullname")
+        new_donvi = c4.selectbox("Đơn vị công tác (phòng)", options=DON_VI_PHONG_DANH_SACH, key="new_user_donvi")
+        new_email = st.text_input("Email", key="new_user_email")
 
-        salary_keys = lay_ds_key_co_luong()
-        salary_data = load_json_from_db("salary_profiles") or {}
-        salary_opts = ["(Không liên kết)"]
-        salary_label_map = {}
-        for sk in salary_keys:
-            sp = salary_data.get(sk, {})
-            ten = sp.get("ho_va_ten", sk)
-            label = f"{ten} (@{sk})"
-            salary_opts.append(label)
-            salary_label_map[label] = sk
-        selected_salary_label = st.selectbox(
-            "Liên kết hồ sơ lương (chọn fullname trong salary_profiles):",
-            options=salary_opts, index=0, key="new_user_select_salary",
-        )
-        selected_salary_link = salary_label_map.get(selected_salary_label) if selected_salary_label != "(Không liên kết)" else None
+        new_r = st.selectbox("Vai trò:", ["user", "manager", "admin"], key="new_user_role")
+
+        # Cấp quyền công qua các nút toggle (giống sửa quyền)
+        st.markdown("**Cấp quyền công cụ:**")
+        is_admin_role = (new_r == "admin")
+        default_tools = list(SYSTEM_TOOLS.keys()) if is_admin_role else []
+        temp_new_key = "temp_new_user_tools"
+        if temp_new_key not in st.session_state:
+            st.session_state[temp_new_key] = list(default_tools)
+        tool_items = list(SYSTEM_TOOLS.items())
+        n_col = 3
+        rows = (len(tool_items) + n_col - 1) // n_col
+        for r_idx in range(rows):
+            cols = st.columns(n_col)
+            for c_idx in range(n_col):
+                idx = r_idx * n_col + c_idx
+                if idx >= len(tool_items):
+                    break
+                tool_key, tool_label = tool_items[idx]
+                with cols[c_idx]:
+                    is_selected = tool_key in st.session_state[temp_new_key]
+                    btn_type = "primary" if is_selected else "secondary"
+                    if st.button(tool_label, key=f"new_tool_toggle_{tool_key}",
+                                 type=btn_type, width='stretch', help=f"Bật/tắt {tool_label}"):
+                        if is_selected:
+                            st.session_state[temp_new_key].remove(tool_key)
+                        else:
+                            st.session_state[temp_new_key].append(tool_key)
+                        st.rerun()
+        if is_admin_role:
+            st.caption("🛡️ Admin có toàn bộ công cụ.")
 
         st.markdown("---")
 
-        with st.form("form_admin_create_user"):
-            c1, c2, c3 = st.columns(3)
-            new_u = c1.text_input("Tên đăng nhập *")
-            new_pw = c2.text_input("Mật khẩu *", type="password")
-            new_r = c3.selectbox("Vai trò:", ["user", "manager", "admin"])
-            new_t = c1.multiselect(
-                "Cấp quyền Tool (bỏ qua nếu là Admin):",
-                options=list(SYSTEM_TOOLS.keys()), format_func=lambda k: SYSTEM_TOOLS[k],
+        # Liên kết hồ sơ cá nhân (đặt xuống dưới)
+        prof_opts_new = ["Tạo mới"] + all_profiles
+        selected_prof_new = st.selectbox(
+            "Liên kết hồ sơ cá nhân:",
+            options=prof_opts_new,
+            index=0,
+            key="new_user_select_prof",
+            format_func=lambda k: "Tạo mới" if k == "Tạo mới" else _prof_label(k),
+        )
+
+        # --- Upload file CV / Lý lịch ---
+        uploaded_extracted = _render_upload_section(
+            ctx=ctx,
+            target_username=new_u,
+            target_fullname=new_fullname,
+            key_prefix="new_user_upload",
+            stage_key="new_user_upload_stage",
+        )
+
+        st.markdown("---")
+
+        # Nút Lưu & Hủy cùng hàng dưới cùng
+        missing_fields = []
+        if not new_u:
+            missing_fields.append("Tên đăng nhập")
+        if not new_pw:
+            missing_fields.append("Mật khẩu")
+        if len(new_pw) > 0 and len(new_pw) < 4:
+            missing_fields.append("Mật khẩu ≥ 4 ký tự")
+        if missing_fields:
+            st.markdown(
+                '<div style="color:#dc2626;font-weight:bold;font-size:0.9rem;margin-top:4px;">'
+                '⚠️ Cần điền đầy đủ: ' + ", ".join(missing_fields) + "</div>",
+                unsafe_allow_html=True,
             )
-            missing_fields = []
-            if not new_u: missing_fields.append("Tên đăng nhập")
-            if not new_pw: missing_fields.append("Mật khẩu")
-            if len(new_pw) > 0 and len(new_pw) < 4: missing_fields.append("Mật khẩu ≥ 4 ký tự")
-            if missing_fields:
-                st.markdown('<div style="color:#dc2626;font-weight:bold;font-size:0.9rem;margin-top:4px;">⚠️ Cần điền đầy đủ: ' + ", ".join(missing_fields) + "</div>", unsafe_allow_html=True)
-            btn_disabled = bool(missing_fields)
-            if st.form_submit_button("✅ Tạo tài khoản", type="primary", disabled=btn_disabled):
+        btn_disabled = bool(missing_fields)
+
+        save_cols = st.columns([1, 1])
+        with save_cols[0]:
+            if st.button("💾 Lưu", key="btn_new_user_save", type="primary",
+                         disabled=btn_disabled, width='stretch'):
                 ok, msg = validate_username(new_u)
                 if not ok:
                     st.error(msg)
                 elif len(new_pw) < 4:
                     st.error("Mật khẩu phải ≥ 4 ký tự.")
                 else:
-                    prof_val = None if selected_prof_new == "(Không gán)" else selected_prof_new
-                    tools_val = list(SYSTEM_TOOLS.keys()) if new_r == "admin" else new_t
-                    # salary_profile_id luôn = username
+                    prof_val = None if selected_prof_new == "Tạo mới" else selected_prof_new
+                    tools_val = list(SYSTEM_TOOLS.keys()) if is_admin_role else st.session_state[temp_new_key]
                     ok2, msg2 = admin_create_user(
                         new_u, new_pw, new_r, prof_val, tools_val,
-                        salary_profile_id=new_u,
                     )
                     if ok2:
-                        st.success(msg2); st.rerun()
+                        # Áp dụng dữ liệu từ file upload (nếu có)
+                        if uploaded_extracted:
+                            if prof_val:
+                                prof_data = load_user_profile(prof_val) or {}
+                                for k, v in uploaded_extracted.items():
+                                    if k in ("mat_khau_moi",):
+                                        continue
+                                    if v not in (None, "", [], {}):
+                                        prof_data[k] = v
+                                # Ghi họ tên từ upload nếu chưa có
+                                if not new_fullname and uploaded_extracted.get("ho_va_ten"):
+                                    prof_data["ho_va_ten"] = uploaded_extracted["ho_va_ten"]
+                                pub = set(prof_data.get("_public_fields", []))
+                                for f in ["ho_va_ten", "don_vi_cong_tac_phong", "email", "chuc_vu", "hoc_ham", "hoc_vi", "ngay_sinh"]:
+                                    if f in prof_data:
+                                        pub.add(f)
+                                prof_data["_public_fields"] = list(pub)
+                                save_user_profile(prof_val, prof_data)
+                            else:
+                                # Nếu chưa có profile, tạo profile mới từ dữ liệu upload
+                                new_prof_data = {k: v for k, v in uploaded_extracted.items() if k not in ("mat_khau_moi",)}
+                                if new_fullname:
+                                    new_prof_data["ho_va_ten"] = new_fullname
+                                if new_donvi:
+                                    new_prof_data["don_vi_cong_tac_phong"] = new_donvi
+                                if new_email:
+                                    new_prof_data["email"] = new_email
+                                pub = set()
+                                for f in ["ho_va_ten", "don_vi_cong_tac_phong", "email", "chuc_vu", "hoc_ham", "hoc_vi", "ngay_sinh"]:
+                                    if f in new_prof_data:
+                                        pub.add(f)
+                                new_prof_data["_public_fields"] = list(pub)
+                                save_user_profile(new_u, new_prof_data)
+                                prof_val = new_u
+
+                        # Cập nhật thông tin cá nhân từ form nhập tay (nếu có own_profile)
+                        if prof_val:
+                            prof_data = load_user_profile(prof_val) or {}
+                            if new_fullname:
+                                prof_data["ho_va_ten"] = new_fullname
+                            if new_donvi:
+                                prof_data["don_vi_cong_tac_phong"] = new_donvi
+                            if new_email:
+                                prof_data["email"] = new_email
+                            pub = set(prof_data.get("_public_fields", []))
+                            for f in ["ho_va_ten", "don_vi_cong_tac_phong", "email"]:
+                                if f in prof_data:
+                                    pub.add(f)
+                            prof_data["_public_fields"] = list(pub)
+                            save_user_profile(prof_val, prof_data)
+                        st.success(msg2)
+                        # Xóa trạng thái tạm và đóng form tạo mới
+                        st.session_state.pop(temp_new_key, None)
+                        st.session_state.pop("new_user_upload_stage", None)
+                        st.session_state.pop("new_user_upload_bytes", None)
+                        st.session_state.pop("new_user_upload_name", None)
+                        st.session_state.pop("new_user_upload_extracted", None)
+                        st.rerun()
                     else:
                         st.error(msg2)
-            if st.form_submit_button("❌ Hủy", type="secondary"): st.rerun()
-
+        with save_cols[1]:
+            if st.button("❌ Hủy", key="btn_new_user_cancel", type="secondary", width='stretch'):
+                st.session_state.pop(temp_new_key, None)
+                st.rerun()
     st.markdown("---")
     c_stat, c_search = st.columns([3, 2])
     with c_stat:
@@ -156,134 +403,181 @@ def render_user_admin_page(ctx: UserContext):
         prof_data = load_user_profile(profile_key) or {}
         avatar_b64 = prof_data.get("_avatar_b64")
         display_name = prof_data.get("ho_va_ten") or prof_data.get("ho_ten") or prof_data.get("full_name") or uname
-        st.markdown('<div class="card">', unsafe_allow_html=True)
+        user_role = urec.get("role", "user")
+        cur_tools = [t for t in urec.get("allowed_tools", []) if t in SYSTEM_TOOLS]
+        cur_own_profile = urec.get("own_profile") or ""
+
         role_icon_map = {"admin": "🛡️", "manager": "💼", "user": "👤"}
         role_color_map = {"admin": "#1f2937", "manager": "#1d4ed8", "user": "#8b5cf6"}
-        user_role = urec.get("role", "user")
         default_icon = role_icon_map.get(user_role, "👤")
         default_color = role_color_map.get(user_role, "#8b5cf6")
-        c_av, c_name = st.columns([0.9, 4.2], vertical_alignment="center")
+
+        # --- Thông tin rút gọn (luôn hiển thị) ---
+        st.markdown('<div class="card">', unsafe_allow_html=True)
+        c_av, c_info = st.columns([0.9, 4.2], vertical_alignment="center")
         with c_av:
             if avatar_b64:
                 st.markdown(f'<img src="data:image/png;base64,{avatar_b64}" style="width:72px;height:72px;border-radius:50%;object-fit:cover;" />', unsafe_allow_html=True)
             else:
-                st.markdown(f'<div style="width:72px;height:72px;border-radius:50%;background:#f3f4f6;display:flex;align-items:center;justify-content:center;font-size:34px;color:{default_color};\">{default_icon}</div>', unsafe_allow_html=True)
-        with c_name:
-            if st.button(f"{display_name}", key=f"goto_profile_{uname}", help=f"Xem trang công khai của {display_name}"):
-                st.session_state.viewing_profile = profile_key; st.session_state.view_mode = "public_profile"; st.rerun()
+                st.markdown(f'<div style="width:72px;height:72px;border-radius:50%;background:#f3f4f6;display:flex;align-items:center;justify-content:center;font-size:34px;color:{default_color};\\">{default_icon}</div>', unsafe_allow_html=True)
+        with c_info:
+            st.markdown(f"**{display_name}**")
             st.caption(f"@{uname} · {user_role.upper()}")
+            if cur_tools:
+                tool_labels = [SYSTEM_TOOLS[t] for t in cur_tools]
+                st.markdown("**Quyền:** " + " · ".join(tool_labels))
+            else:
+                st.caption("Quyền: (chưa có công cụ nào)")
+
         st.markdown("---")
 
-        c1, c2, c3 = st.columns([1.4, 3, 3])
-        cur_role = urec.get("role", "user")
-        roles = ["user", "manager", "admin"]
-        new_role = c1.selectbox("Vai trò:", options=roles, index=roles.index(cur_role) if cur_role in roles else 0, key=f"adm_role_{uname}")
-        cur_prof = urec.get("own_profile") or ""
-        with c2:
-            prof_opts_edit = ["(Không gán)"] + all_profiles
-            default_index = 0 if not cur_prof or cur_prof not in prof_opts_edit else prof_opts_edit.index(cur_prof)
-            selected_prof_edit = st.selectbox("Chọn hồ sơ cá nhân:", options=prof_opts_edit, index=default_index, key=f"edit_prof_select_{uname}", format_func=lambda k: "(Không gán)" if k == "(Không gán)" else _prof_label(k))
-            new_prof = selected_prof_edit if selected_prof_edit != "(Không gán)" else ""
-            if new_prof: st.caption(f"✅ Đã gán: {new_prof}")
-            else: st.caption("⚪ Chưa gán hồ sơ cá nhân")
-        with c3:
-            # salary_profile_id luon = username
-            st.caption(f"🔑 Hồ sơ lương: @{uname}")
-
-        st.markdown("**Quyền quản trị:**")
-        is_admin_role = (new_role == "admin")
-        cur_tools = list(SYSTEM_TOOLS.keys()) if is_admin_role else [t for t in urec.get("allowed_tools", []) if t in SYSTEM_TOOLS]
-        granted = [t for t in cur_tools if t in SYSTEM_TOOLS]
-        if granted:
-            n_col = 3; rows = (len(granted) + n_col - 1) // n_col
-            for r in range(rows):
-                cols = st.columns(n_col)
-                for c in range(n_col):
-                    idx = r * n_col + c
-                    if idx >= len(granted): break
-                    tool_key = granted[idx]; tool_label = SYSTEM_TOOLS[tool_key]
-                    with cols[c]:
-                        st.button(tool_label, key=f"view_tool_{uname}_{tool_key}", type="primary", disabled=True, width='stretch', help=tool_label)
-        else:
-            st.caption("(Chưa có tool nào)")
-        st.markdown("<div style='height:6px;'></div>", unsafe_allow_html=True)
-        with st.popover("✏️ Sửa quyền", width='stretch'):
-            st.markdown(f"**Chỉnh sửa quyền quản trị cho {display_name} (@{uname})**")
+        # ========================================================
+        # EXPANDER 1: SỬA QUYỀN (luôn hiển thị, mặc định collapsed)
+        # ========================================================
+        with st.expander(f"🔧 Sửa quyền cho {display_name} (@{uname})", expanded=False):
             st.caption("Màu xanh = đang cấp quyền · Màu trắng = chưa cấp quyền · Nhấn vào công cụ để Bật/Tắt")
             temp_key = f"temp_tools_{uname}"
-            if temp_key not in st.session_state: st.session_state[temp_key] = list(cur_tools)
+            if temp_key not in st.session_state:
+                st.session_state[temp_key] = list(cur_tools)
             tool_items = list(SYSTEM_TOOLS.items())
-            n_col = 3; rows = (len(tool_items) + n_col - 1) // n_col
+            n_col = 3
+            rows = (len(tool_items) + n_col - 1) // n_col
             for r in range(rows):
                 cols = st.columns(n_col)
                 for c in range(n_col):
                     idx = r * n_col + c
-                    if idx >= len(tool_items): break
+                    if idx >= len(tool_items):
+                        break
                     tool_key, tool_label = tool_items[idx]
                     with cols[c]:
                         is_selected = tool_key in st.session_state[temp_key]
                         btn_type = "primary" if is_selected else "secondary"
                         if st.button(tool_label, key=f"tool_toggle_{uname}_{tool_key}", type=btn_type, width='stretch', help=f"Bật/tắt {tool_label}"):
-                            if is_selected: st.session_state[temp_key].remove(tool_key)
-                            else: st.session_state[temp_key].append(tool_key)
+                            if is_selected:
+                                st.session_state[temp_key].remove(tool_key)
+                            else:
+                                st.session_state[temp_key].append(tool_key)
                             st.rerun()
 
-        with st.expander(f"✏️ Chỉnh sửa thông tin hồ sơ của {uname}", expanded=False):
-            edit_fields = [
-                ("ho_va_ten", "Họ và tên"), ("chuc_vu", "Chức vụ"),
-                ("don_vi_cong_tac", "Đơn vị công tác"),
-                ("don_vi_cong_tac_con", "Đơn vị con (trung tâm/phòng ban)"),
-                ("email", "Email"), ("so_dien_thoai", "Số điện thoại"),
-                ("hoc_ham", "Học hàm"), ("hoc_vi", "Học vị"), ("ngay_sinh", "Ngày sinh"),
-                ("mat_khau_moi", "Mật khẩu mới"),
-            ]
+            st.markdown("---")
+            save_cols = st.columns([1, 1])
+            with save_cols[0]:
+                if st.button("💾 Lưu quyền", key=f"save_rights_{uname}", type="primary", width='stretch'):
+                    ok, msg = admin_update_user(
+                        uname, user_role, cur_own_profile,
+                        st.session_state[temp_key],
+                    )
+                    if ok:
+                        st.session_state.pop(temp_key, None)
+                        st.success(msg)
+                        st.rerun()
+                    else:
+                        st.error(msg)
+            with save_cols[1]:
+                if st.button("🗑️ Xóa tài khoản", key=f"del_rights_{uname}", type="secondary", width='stretch'):
+                    ok, msg = admin_delete_user(uname, ctx.username)
+                    if ok:
+                        st.session_state.pop(temp_key, None)
+                        st.rerun()
+                    else:
+                        st.error(msg)
+
+        # ========================================================
+        # EXPANDER 2: CHỈNH SỬA THÔNG TIN CÁ NHÂN (luôn hiển thị, mặc định collapsed)
+        # ========================================================
+        with st.expander(f"📝 Chỉnh sửa thông tin của {display_name} (@{uname})", expanded=False):
             edit_cols = st.columns(2)
             edit_values = {}
-            dvc_options = [
-                "Trung tâm Vật lý Hạt nhân", "Trung tâm Vật lý kỹ thuật", "Trung tâm Vật lý lý thuyết",
-                "Trung tâm Vật lý tính toán", "Trung tâm Điện tử học lượng tử", "Phòng tự động hóa",
-                "Trung tâm Vật lý ứng dụng và Thiết bị khoa học", "Phòng quản lý tổng hợp",
-            ]
-            for idx, (field, label) in enumerate(edit_fields):
-                with edit_cols[idx % 2]:
-                    cur_val = prof_data.get(field, "") or ""
-                    if field == "don_vi_cong_tac_con":
-                        edit_values[field] = st.selectbox(label, options=[""] + dvc_options, index=(dvc_options.index(cur_val) + 1) if cur_val in dvc_options else 0, key=f"edit_{uname}_{field}")
-                    elif field == "mat_khau_moi":
-                        edit_values[field] = st.text_input(label, type="password", value="", key=f"edit_{uname}_{field}")
-                    else:
-                        edit_values[field] = st.text_input(label, value=str(cur_val), key=f"edit_{uname}_{field}")
 
-        st.markdown("---")
-        save_cols = st.columns([2, 2, 1])
-        with save_cols[0]:
-            if st.button("💾 Lưu hồ sơ", key=f"adm_save_{uname}", type="primary", width='stretch'):
-                tools_to_save = list(SYSTEM_TOOLS.keys()) if is_admin_role else st.session_state.get(f"temp_tools_{uname}", cur_tools)
-                prof_to_save = None if new_prof == "(Không gán)" else new_prof
-                ok, msg = admin_update_user(uname, new_role, prof_to_save, tools_to_save, None, salary_profile_id=uname)
-                if ok:
-                    prof_updates = {}
-                    for field, val in edit_values.items():
-                        if field == "mat_khau_moi":
-                            if val: admin_reset_password(uname, val)
-                        elif val: prof_updates[field] = val.strip()
-                    if prof_updates:
-                        for field, val in prof_updates.items(): prof_data[field] = val
-                        pub = set(prof_data.get("_public_fields", []))
-                        for field in prof_updates: pub.add(field)
-                        prof_data["_public_fields"] = list(pub)
-                        save_user_profile(profile_key, prof_data)
-                        try:
-                            from user_service import sync_user_to_salary
-                            cfg = load_auth_config(); urec2 = cfg.get("users", {}).get(uname, {})
-                            sync_user_to_salary(uname, urec2)
-                        except Exception: pass
-                    st.success(msg); st.rerun()
-                else:
-                    st.error(msg)
-        with save_cols[2]:
-            if st.button("🗑️ Xóa", key=f"adm_del_{uname}", width='stretch'):
-                ok, msg = admin_delete_user(uname, ctx.username)
-                if ok: st.rerun()
-                else: st.error(msg)
+            cur_fullname = prof_data.get("ho_va_ten", "") or ""
+            cur_chucvu = prof_data.get("chuc_vu", "") or ""
+            cur_donvi_phong = prof_data.get("don_vi_cong_tac_phong", "") or prof_data.get("don_vi_cong_tac", "") or ""
+            cur_email = prof_data.get("email", "") or ""
+            cur_sdt = prof_data.get("so_dien_thoai", "") or ""
+            cur_hoc_ham = prof_data.get("hoc_ham", "") or ""
+            cur_hoc_vi = prof_data.get("hoc_vi", "") or ""
+            cur_ngay_sinh = prof_data.get("ngay_sinh", "") or ""
+
+            edit_values["ho_va_ten"] = edit_cols[0].text_input("Họ và tên", value=cur_fullname, key=f"edit_{uname}_ho_va_ten")
+            edit_values["chuc_vu"] = edit_cols[1].text_input("Chức vụ", value=cur_chucvu, key=f"edit_{uname}_chuc_vu")
+            edit_values["don_vi_cong_tac_phong"] = edit_cols[0].selectbox("Đơn vị công tác (phòng)", options=DON_VI_PHONG_DANH_SACH, index=(DON_VI_PHONG_DANH_SACH.index(cur_donvi_phong) if cur_donvi_phong in DON_VI_PHONG_DANH_SACH else 0), key=f"edit_{uname}_don_vi_cong_tac_phong")
+            edit_values["email"] = edit_cols[0].text_input("Email", value=cur_email, key=f"edit_{uname}_email")
+            edit_values["so_dien_thoai"] = edit_cols[1].text_input("Số điện thoại", value=cur_sdt, key=f"edit_{uname}_sdt")
+            edit_values["hoc_ham"] = edit_cols[0].text_input("Học hàm", value=cur_hoc_ham, key=f"edit_{uname}_hoc_ham")
+            edit_values["hoc_vi"] = edit_cols[1].text_input("Học vị", value=cur_hoc_vi, key=f"edit_{uname}_hoc_vi")
+            edit_values["ngay_sinh"] = edit_cols[0].text_input("Ngày sinh", value=cur_ngay_sinh, key=f"edit_{uname}_ngay_sinh")
+            edit_values["mat_khau_moi"] = edit_cols[1].text_input("Mật khẩu mới", type="password", value="", key=f"edit_{uname}_mat_khau")
+
+            # --- Upload file CV / Lý lịch ---
+            upload_extracted_edit = _render_upload_section(
+                ctx=ctx,
+                target_username=uname,
+                target_fullname=cur_fullname,
+                key_prefix=f"edit_upload_{uname}",
+                stage_key=f"edit_upload_stage_{uname}",
+            )
+
+            # Liên kết hồ sơ cá nhân
+            prof_opts_edit = ["(Không gán)"] + all_profiles
+            default_index = 0 if not cur_own_profile or cur_own_profile not in prof_opts_edit else prof_opts_edit.index(cur_own_profile)
+            selected_prof_edit = edit_cols[0].selectbox(
+                "Liên kết hồ sơ cá nhân:", options=prof_opts_edit, index=default_index,
+                key=f"edit_prof_select_{uname}",
+                format_func=lambda k: "(Không gán)" if k == "(Không gán)" else _prof_label(k),
+            )
+            new_prof = selected_prof_edit if selected_prof_edit != "(Không gán)" else ""
+
+            st.markdown("---")
+            save_cols = st.columns([1, 1])
+            with save_cols[0]:
+                if st.button("💾 Lưu", key=f"save_info_{uname}", type="primary", width='stretch'):
+                    # Áp dụng dữ liệu từ file upload (nếu có)
+                    if upload_extracted_edit:
+                        for k, v in upload_extracted_edit.items():
+                            if k in ("mat_khau_moi",):
+                                continue
+                            if v not in (None, "", [], {}):
+                                edit_values[k] = v
+                        if not edit_values.get("ho_va_ten") and upload_extracted_edit.get("ho_va_ten"):
+                            edit_values["ho_va_ten"] = upload_extracted_edit["ho_va_ten"]
+
+                    # Cập nhật role & profile & tools trong auth_config
+                    new_prof_to_save = None if new_prof == "(Không gán)" else new_prof
+                    tools_to_save = list(SYSTEM_TOOLS.keys()) if user_role == "admin" else cur_tools
+                    ok, msg = admin_update_user(
+                        uname, user_role, new_prof_to_save, tools_to_save,
+                    )
+                    if ok:
+                        # Cập nhật thông tin chi tiết vào hồ sơ
+                        prof_updates = {}
+                        for field, val in edit_values.items():
+                            if field == "mat_khau_moi":
+                                if val:
+                                    admin_reset_password(uname, val)
+                            elif val:
+                                prof_updates[field] = val.strip()
+                        if prof_updates:
+                            for field, val in prof_updates.items():
+                                prof_data[field] = val
+                            pub = set(prof_data.get("_public_fields", []))
+                            for field in prof_updates:
+                                pub.add(field)
+                            prof_data["_public_fields"] = list(pub)
+                            save_user_profile(profile_key, prof_data)
+                        st.success(msg)
+                        st.session_state.pop(f"edit_upload_stage_{uname}", None)
+                        st.session_state.pop(f"edit_upload_{uname}_bytes", None)
+                        st.session_state.pop(f"edit_upload_{uname}_name", None)
+                        st.session_state.pop(f"edit_upload_{uname}_extracted", None)
+                        st.rerun()
+                    else:
+                        st.error(msg)
+            with save_cols[1]:
+                if st.button("🗑️ Xóa tài khoản", key=f"del_info_{uname}", type="secondary", width='stretch'):
+                    ok, msg = admin_delete_user(uname, ctx.username)
+                    if ok:
+                        st.rerun()
+                    else:
+                        st.error(msg)
+
         st.markdown('</div>', unsafe_allow_html=True)

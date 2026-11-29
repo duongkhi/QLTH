@@ -12,7 +12,7 @@ import pandas as pd
 from supabase_adapter import load_json_from_db, save_json_to_db, list_all_keys, delete_key_from_db
 
 CATALOG_KEY_PREFIX = "journal_quality_catalog_"
-CATALOG_META_KEY = "journal_quality_catalog_Scinago_2025_index"
+CATALOG_META_KEY = "journal_quality_catalog_Scimago_2025_index"
 BATCH_SIZE = 3000
 
 

@@ -1,14 +1,19 @@
 # config.py
 import streamlit as st
 from dataclasses import dataclass, field
-from google.genai import types
+try:
+    from google.genai import types
+    _GEN_AI_TYPES_AVAILABLE = True
+except Exception:
+    types = None
+    _GEN_AI_TYPES_AVAILABLE = False
 
 MAX_CHARS = 25000
 MAX_RETRIES = 2
 
 MODELS_TO_TRY = [
-    {"name": "gemini-3.8-flash", "thinking": types.ThinkingLevel.LOW},
-    {"name": "gemini-3.5-flash-lite", "thinking": types.ThinkingLevel.MINIMAL},
+    {"name": "gemini-3.8-flash", "thinking": types.ThinkingLevel.LOW if _GEN_AI_TYPES_AVAILABLE else None},
+    {"name": "gemini-3.5-flash-lite", "thinking": types.ThinkingLevel.MINIMAL if _GEN_AI_TYPES_AVAILABLE else None},
 ]
 CHAT_MODELS_TO_TRY = ["gemini-3.5-flash-lite", "gemini-3.8-flash"]
 
@@ -50,6 +55,26 @@ DEFAULTS = {
     "viewing_profile": "",           # Profile key đang xem ở chế độ Public (VD: VuDuong)
     "show_login_panel": False,       # Bật/tắt khung đăng nhập trên sidebar
 }
+
+# ============================================================
+# DON VI CONG TAC - Thong nhat cho toan he thong
+# don_vi_cong_tac (vien + tong): cung cho tat ca user, luu o 1 bien duoi day
+# don_vi_phong: list cứng, khac nhau giua cac user, dung de selectbox/hien thi
+# Khi can autofill van ban: ghep 2 gia tri vao sau (vi don vi + phong)
+# ============================================================
+DON_VI_CONG_TAC_VIEN = "Viện Vật lý"
+DON_VI_CONG_TAC_TONG = "Viện Hàn lâm KH&CN Việt Nam"
+
+DON_VI_PHONG_DANH_SACH = [
+    "Trung tâm Vật lý Hạt nhân",
+    "Trung tâm Vật lý kỹ thuật",
+    "Trung tâm Vật lý lý thuyết",
+    "Trung tâm Vật lý tính toán",
+    "Trung tâm Điện tử lượng tử",
+    "Phòng tự động hóa",
+    "Trung tâm Vật lý ứng dụng và Thiết bị khoa học",
+    "Phòng quản lý tổng hợp",
+]
 
 
 @dataclass

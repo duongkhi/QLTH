@@ -174,7 +174,7 @@ def _render_chat_fragment(username: str, role: str, allowed_profiles: list, user
             except Exception as e:
                 progress_container.empty()
                 prog_bar.empty()
-                answer = f"❌ Lỗi: {e}"
+                answer = "ℹ️ Hệ thống chưa xử lý được yêu cầu này."
                 used, p_used, status = False, None, "error"
                 write_system_log(username or "guest", "Chat", f"Lỗi ({e})")
 
@@ -182,15 +182,10 @@ def _render_chat_fragment(username: str, role: str, allowed_profiles: list, user
             progress_container.empty()
             prog_bar.empty()
 
-            # --- Stream câu trả lời từ AI ---
-            full_answer = ""
-            chunk_size = 20
+            # --- Hiển thị câu trả lời từ AI ---
+            full_answer = answer
             answer_placeholder = st.empty()
-            for idx in range(0, len(answer), chunk_size):
-                piece = answer[idx : idx + chunk_size]
-                full_answer += piece
-                answer_placeholder.markdown(full_answer + "▌")
-                time.sleep(0.01)
+            answer_placeholder.markdown(full_answer, unsafe_allow_html=True)
 
             linked_final = linkify_profile_names(full_answer)
             answer_placeholder.markdown(linked_final, unsafe_allow_html=True)
@@ -212,7 +207,7 @@ def _render_chat_fragment(username: str, role: str, allowed_profiles: list, user
                     f"⚠️ Không có quyền ghi vào hồ sơ **{p_used}**."
                 )
             elif status == "error":
-                st.error("❌ Có lỗi xảy ra khi phân tích.")
+                st.warning("ℹ️ Hệ thống chưa xử lý được yêu cầu này.")
             elif msg_status := _build_status_text(used, status, p_used):
                 st.caption(msg_status)
 

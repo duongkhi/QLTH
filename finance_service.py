@@ -19,7 +19,7 @@ KEY_PROJECTS = "finance_projects"
 KEY_DISBURSEMENTS = "finance_disbursements"
 KEY_TRANSACTIONS = "finance_transactions"
 
-FILE_NAME_REQUIRED = "danh sách đề tài đang thực hiện iop.xlsx"
+_FILE_NAME_KEYWORDS = ("đề tài", "iop", "de tai")
 
 EDITABLE_FIELDS = {
     "name", "pi", "group", "task_type", "unit", "duration",
@@ -131,8 +131,9 @@ def _read_sheet(xls, sheet_name):
 # IMPORT EXCEL (GHI ĐÈ)
 # =============================================================
 def validate_and_import_excel(file_bytes, filename):
-    if filename.strip().lower() != FILE_NAME_REQUIRED:
-        return False, "Tên file không đúng! Yêu cầu: 'Danh sách đề tài đang thực hiện IOP.xlsx'"
+    name_lower = (filename or "").strip().lower()
+    if not any(kw in name_lower for kw in _FILE_NAME_KEYWORDS):
+        return False, "Tên file không đúng! Yêu cầu: file Excel có tên chứa 'đề tài' hoặc 'iop' (ví dụ: 'Danh sách đề tài đang thực hiện IOP.xlsx')."
 
     try:
         xls = pd.ExcelFile(io.BytesIO(file_bytes))

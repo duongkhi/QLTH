@@ -24,6 +24,10 @@ logger = logging.getLogger(__name__)
 
 TABLE = "app_data"
 
+# TTL cache đọc Supabase (giây). Giảm xuống 30s để dữ liệu mới ghi luôn được phản ánh
+# nhanh, đồng thời vẫn giảm số lần gọi API cho các đọc lặp lại trong cùng phiên.
+CACHE_TTL = 30
+
 
 # ============================================================
 # CLIENT
@@ -63,9 +67,11 @@ def _notify(prefix: str, e: Exception) -> None:
     """Log lỗi. Chỉ hiện st.error nếu đang chạy trong Streamlit."""
     logger.error("%s: %s", prefix, e, exc_info=True)
     try:
-        from streamlit.runtime.scriptrunner import get_script_run_ctx
-        if get_script_run_ctx() is not None:
-            st.error(f"{prefix}: {e}")
+        # st.session_state ném StreamlitAPIException nếu không có script run context.
+        # Dùng cách này thay vì import get_script_run_ctx (API nội bộ của Streamlit,
+        # có thể thay đổi giữa các phiên bản).
+        _ = st.session_state
+        st.error(f"{prefix}: {e}")
     except Exception:
         pass
 
@@ -93,7 +99,7 @@ def _clear_read_caches() -> None:
 # ============================================================
 # CRUD key-value
 # ============================================================
-@st.cache_data(ttl=120)
+@st.cache_data(ttl=CACHE_TTL)
 def load_json_from_db(key: str) -> dict:
     if not key:
         return {}
@@ -147,7 +153,7 @@ def delete_key_from_db(key: str) -> bool:
         return False
 
 
-@st.cache_data(ttl=120)
+@st.cache_data(ttl=CACHE_TTL)
 def list_all_keys() -> list:
     try:
         resp = get_supabase_client().table(TABLE).select("key").execute()
@@ -157,7 +163,7 @@ def list_all_keys() -> list:
         return []
 
 
-@st.cache_data(ttl=120)
+@st.cache_data(ttl=CACHE_TTL)
 def list_keys_with_prefix(prefix: str) -> list:
     """Liệt kê key bắt đầu bằng prefix (dùng LIKE 'prefix%')."""
     if not prefix:
@@ -176,7 +182,7 @@ def list_keys_with_prefix(prefix: str) -> list:
         return []
 
 
-@st.cache_data(ttl=120)
+@st.cache_data(ttl=CACHE_TTL)
 def exists_key(key: str) -> bool:
     if not key:
         return False

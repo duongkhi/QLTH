@@ -203,7 +203,7 @@ def _render_skill_run_page(ctx: UserContext):
             "Tham số (JSON)",
             value="{}",
             height=150,
-            help="Nhập tham số cho skill dưới dạng JSON, ví dụ: {\\\\\\\\\\\\\"from_year\\\\\\\\\\\\\\\": 2020, \\\\\\\\\\\\\\\"to_year\\\\\\\\\\\\\\\": 2025}",
+            help="Nhập tham số cho skill dưới dạng JSON, ví dụ: {\"from_year\": 2020, \"to_year\": 2025}",
         )
         c1, c2 = st.columns(2)
         with c1:

@@ -410,7 +410,6 @@ def ensure_statistics_skill() -> bool:
     )
 
 
-
 # ============================================================
 # Skill mac dinh: Quan ly lich lam viec
 # ============================================================
@@ -561,6 +560,7 @@ def execute(args, ctx):
     return {"error": f"Han dong '{action}' khong duoc ho tro. Dung: xem, them, sua, xoa, thong_ke."}
 '''
 
+
 def ensure_quan_ly_lich_lam_viec_skill() -> bool:
     """Dang ky Skill quan ly lich lam viec vao kho neu chua ton tai."""
     if skill_exists("quan_ly_lich_lam_viec"):
@@ -583,17 +583,20 @@ def ensure_quan_ly_lich_lam_viec_skill() -> bool:
 # ============================================================
 SKILL_TREE_PREFIX = "skill_tree_"
 
+
 def get_skill_tree_config(username: str) -> dict:
     """Lấy cấu hình cây skill của một user. Trả về dict {folder_name: [skill_names]}."""
     if not username:
         return {}
     return load_json_from_db(f"{SKILL_TREE_PREFIX}{username}") or {}
 
+
 def save_skill_tree_config(username: str, tree: dict) -> bool:
     """Lưu cấu hình cây skill của một user lên Supabase."""
     if not username:
         return False
     return save_json_to_db(f"{SKILL_TREE_PREFIX}{username}", tree)
+
 
 def add_skill_to_user_tree(username: str, skill_name: str, folder: str = "Khác") -> bool:
     """Thêm một skill vào cây thư mục của user. Mặc định vào folder 'Khác'."""
@@ -605,6 +608,7 @@ def add_skill_to_user_tree(username: str, skill_name: str, folder: str = "Khác"
     if skill_name not in tree[folder]:
         tree[folder].append(skill_name)
     return save_skill_tree_config(username, tree)
+
 
 def remove_skill_from_user_tree(username: str, skill_name: str) -> bool:
     """Xóa skill khỏi cây thư mục của user."""
@@ -618,6 +622,7 @@ def remove_skill_from_user_tree(username: str, skill_name: str) -> bool:
                 del tree[folder]
             break
     return save_skill_tree_config(username, tree)
+
 
 def get_user_skill_tree(username: str) -> list[dict]:
     """
@@ -650,6 +655,10 @@ def run_skill(skill_name: str, args: dict, username: str, allowed_profiles: list
     """
     Chạy một skill với tham số args.
     Trả về dict kết quả (bao gồm _excel_bytes nếu có).
+
+    BAO HIỂM BẢO MẬT: Mã skill được lưu dưới dạng chuỗi Python trong Supabase và
+    thực thi qua exec() (dòng dưới). Không có sandbox. Chỉ cho phép admin/người
+    tin cậy tạo/sửa skill. Không chạy skill từ nguồn không xác định.
     """
     reg = load_skills_registry()
     skill = reg.get(skill_name)

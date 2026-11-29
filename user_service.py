@@ -5,6 +5,7 @@ from datetime import datetime
 from supabase_adapter import load_json_from_db, save_json_to_db
 from storage import get_all_existing_profiles, load_user_profile
 from security import hash_password, _strip_diacritics
+from config import DON_VI_CONG_TAC_VIEN, DON_VI_CONG_TAC_TONG
 
 
 # ---------- Migration ----------
@@ -102,7 +103,6 @@ def admin_create_user(u, pw, role, own_prof=None, allowed_tools=None, salary_pro
     c = load_auth_config()
     if u in c["users"]:
         return False, "Tên đăng nhập đã tồn tại."
-    # salary_profile_id luôn = username (key trong salary_profiles)
     sp_id = salary_profile_id if salary_profile_id else u
     c["users"][u] = {
         "password_hash": hash_password(pw),
@@ -125,13 +125,10 @@ def admin_update_user(target, new_role, new_own, new_tools=None, salary_profile_
     rec = c["users"][target]
     rec["role"] = new_role
     rec["own_profile"] = new_own if new_own else (target if new_role == "user" else None)
-    # salary_profile_id luôn = username (target)
     rec["salary_profile_id"] = salary_profile_id if salary_profile_id else target
     if new_tools is not None:
         rec["allowed_tools"] = new_tools
     save_auth_config(c)
-    # Dong bo vao salary_profiles (key = username)
-    sync_user_to_salary(target, c["users"][target])
     return True, f"Đã cập nhật phân quyền cho '{target}'."
 
 
@@ -261,6 +258,7 @@ def tra_cuu_luong(ten_nguoi_can_xem: str, current_user: str, role: str,
         preset: "all" | "tao bang luong" | "bien dong luong" | "lan len luong gan nhat"
                 Neu co preset se bo qua fields va tra ve theo preset.
     """
+    load_json_from_db.clear()  # Luon doc du lieu moi nhat tu Supabase
     profiles = get_salary_profiles()
     key, entry, err = _resolve_salary_key(profiles, current_user, role, ten_nguoi_can_xem, user_record)
     if err:
@@ -335,6 +333,7 @@ def lay_luong_theo_thang(data_user: dict, nam: int, thang: int) -> dict | None:
 def lay_ds_nhan_vien_co_luong() -> list[str]:
     """Tra ve danh sach ho ten cac nhan vien co luong (de hien thi dropdown/admin).
     Tra ve danh sach ho_va_ten (khong phai key) de hien thi thich thuc."""
+    load_json_from_db.clear()  # Luon doc du lieu moi nhat tu Supabase
     profiles = get_salary_profiles()
     ten_list = []
     for v in profiles.values():
@@ -367,6 +366,7 @@ def get_username_from_salary_key(key: str) -> str | None:
             return uname
 
     # 2) Tim bang own_profile khop voi ho_va_ten trong entry salary_profiles
+    load_json_from_db.clear()  # Luon doc du lieu moi nhat tu Supabase
     profiles = get_salary_profiles()
     entry = profiles.get(key, {})
     entry_ho_ten = entry.get("ho_va_ten", "").strip()
@@ -386,55 +386,72 @@ def get_username_from_salary_key(key: str) -> str | None:
 # ============================================================
 def sync_user_to_salary(username: str, user_record: dict) -> bool:
     """Dong bo user vao salary_profiles.
-    - Key = username (luon).
-    - Cap nhat ho_va_ten, don_vi_cong_tac_phong/vien/tong (lay tu user_profile, tach khoang ',').
+    - Neu username da co trong profiles -> cap nhat entry hien co.
+    - Neu chua co, tim kiem theo ho_va_ten (fullname) trong cac key khac.
+      Neu tim thay -> chuyen doi key tu fullname sang username, giu nguyen du lieu.
+    - Neu khong tim thay -> tao entry moi voi key = username.
     - Chi dong bo email neu entry chua co email.
     - Giu nguyen lich_su_bien_dong_luong.
     Tra ve True neu da tao/cap nhat thanh cong, False neu bo qua.
     """
+    load_json_from_db.clear()  # Luon doc du lieu moi nhat tu Supabase
     profiles = get_salary_profiles()
 
-    # Lay don_vi_cong_tac tu ho so ca nhan (load_user_profile), neu khong co lay tu auth_config
+    # Lay don_vi_cong_tac_phong tu ho so ca nhan (load_user_profile), neu khong co lay tu auth_config
+    # don_vi_cong_tac_vien va don_vi_cong_tac_tong lay tu hằng số chung (cung cho tat ca user)
     profile_key = user_record.get("own_profile", username) or username
     prof_data = load_user_profile(profile_key) or {}
-    don_vi_raw = prof_data.get("don_vi_cong_tac", "") or user_record.get("don_vi_cong_tac", "") or ""
-    don_vi_phong = ""
-    don_vi_vien = ""
-    don_vi_tong = ""
-    if don_vi_raw:
-        parts = [p.strip() for p in str(don_vi_raw).split(",")]
-        don_vi_phong = parts[0] if len(parts) > 0 else ""
-        don_vi_vien = parts[1] if len(parts) > 1 else ""
-        don_vi_tong = parts[2] if len(parts) > 2 else ""
+    don_vi_phong = prof_data.get("don_vi_cong_tac_phong", "") or prof_data.get("don_vi_cong_tac_con", "") or user_record.get("don_vi_cong_tac_phong", "") or ""
+    don_vi_vien = DON_VI_CONG_TAC_VIEN
+    don_vi_tong = DON_VI_CONG_TAC_TONG
 
     ho_va_ten = user_record.get("own_profile", username) or username
     now_str = datetime.now().strftime("%d/%m/%Y %H:%M:%S")
 
-    if username not in profiles:
-        # Tao entry moi
-        user_email = user_record.get("email", "") or ""
-        new_entry = {
-            "ho_va_ten": ho_va_ten,
-            "don_vi_cong_tac_phong": don_vi_phong,
-            "don_vi_cong_tac_vien": don_vi_vien,
-            "don_vi_cong_tac_tong": don_vi_tong,
-            "cap_nhat_luc": now_str,
-            "lich_su_bien_dong_luong": [],
-        }
-        if user_email:
-            new_entry["email"] = user_email
-        profiles[username] = new_entry
-    else:
-        # Cap nhat entry ton tai
+    if username in profiles:
+        # Cap nhat entry ton tai (key da la username)
         entry = profiles[username]
         entry["ho_va_ten"] = ho_va_ten
         entry["don_vi_cong_tac_phong"] = don_vi_phong
         entry["don_vi_cong_tac_vien"] = don_vi_vien
         entry["don_vi_cong_tac_tong"] = don_vi_tong
         entry["cap_nhat_luc"] = now_str
-        # Chi dong bo email neu entry chua co email
         user_email = user_record.get("email", "") or ""
         if user_email and not entry.get("email"):
             entry["email"] = user_email
+    else:
+        # Tim kiem theo ho_va_ten trong cac key khac (bw luong ban dau luu theo fullname)
+        found_key = None
+        for k, v in profiles.items():
+            if k != username and v.get("ho_va_ten", "") == ho_va_ten:
+                found_key = k
+                break
+
+        if found_key:
+            # Chuyen doi key tu fullname sang username, giu nguyen du lieu cu
+            entry = profiles.pop(found_key)
+            entry["ho_va_ten"] = ho_va_ten
+            entry["don_vi_cong_tac_phong"] = don_vi_phong
+            entry["don_vi_cong_tac_vien"] = don_vi_vien
+            entry["don_vi_cong_tac_tong"] = don_vi_tong
+            entry["cap_nhat_luc"] = now_str
+            user_email = user_record.get("email", "") or ""
+            if user_email and not entry.get("email"):
+                entry["email"] = user_email
+            profiles[username] = entry
+        else:
+            # Tao entry moi
+            user_email = user_record.get("email", "") or ""
+            new_entry = {
+                "ho_va_ten": ho_va_ten,
+                "don_vi_cong_tac_phong": don_vi_phong,
+                "don_vi_cong_tac_vien": don_vi_vien,
+                "don_vi_cong_tac_tong": don_vi_tong,
+                "cap_nhat_luc": now_str,
+                "lich_su_bien_dong_luong": [],
+            }
+            if user_email:
+                new_entry["email"] = user_email
+            profiles[username] = new_entry
 
     return save_json_to_db("salary_profiles", profiles)
