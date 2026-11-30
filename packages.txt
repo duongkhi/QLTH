@@ -1,9 +1,7 @@
 libfreetype6-dev
-libmupdf-dev
 libjpeg-dev
 zlib1g-dev
 libopenjp2-7
-libtiff5
 libwebp-dev
 libglib2.0-0
 libsm6
