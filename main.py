@@ -25,7 +25,7 @@ from ui.workspace_ui import render_workspace_module
 from ui.user_admin_ui import render_user_admin_page
 from ui.salary_management import render_salary_management_page
 from ui.skill_ui import render_skill_page
-from skill_manager import ensure_statistics_skill, ensure_quan_ly_lich_lam_viec_skill, run_skill
+from skill_manager import ensure_statistics_skill, ensure_quan_ly_lich_lam_viec_skill, ensure_tao_bang_luong_thang_m20_skill, ensure_quan_ly_tai_lieu_bien_dong_skill, run_skill
 from ui.journal_admin_ui import render_journal_admin_page
 from ui.admin_dashboard import render_admin_dashboard
 from ui.notification_ui import render_notification_page
@@ -89,6 +89,8 @@ if not st.session_state.get("logged_in", False):
 # Đăng ký Skill mặc định khi khởi động
 ensure_statistics_skill()
 ensure_quan_ly_lich_lam_viec_skill()
+ensure_tao_bang_luong_thang_m20_skill()
+ensure_quan_ly_tai_lieu_bien_dong_skill()
 
 if st.session_state.get("pending_toast"):
     st.toast(st.session_state.pending_toast, icon="🎉")

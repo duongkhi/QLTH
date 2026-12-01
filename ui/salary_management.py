@@ -13,6 +13,7 @@ from storage import load_json_from_db, save_json_to_db, load_user_profile, save_
 from ai_client import generate_gemini_text_real, get_client
 from docx_utils import extract_text_from_pdf_bytes, fix_tcvn3_text
 from user_service import get_salary_profiles, load_auth_config, save_auth_config
+from skill_manager import run_skill, ensure_tao_bang_luong_thang_m20_skill
 from security import _strip_diacritics
 from config import DON_VI_CONG_TAC_VIEN, DON_VI_CONG_TAC_TONG, DON_VI_PHONG_DANH_SACH
 
@@ -494,7 +495,7 @@ def render_salary_management_page(ctx):
     for uid, rec in users_with_salary.items():
         latest_map[uid] = _get_latest_change(rec)
 
-    tab_tong_hop, tab_thong_bao = st.tabs(["📊 Tổng hợp", "📋 Thông báo lương"])
+    tab_tong_hop, tab_tao_bang, tab_thong_bao = st.tabs(["📊 Tổng hợp", "📅 Tạo bảng lương tháng", "📋 Thông báo lương"])
 
     # =========================================================
     # TAB TỔNG HỢP (mới)
@@ -1258,10 +1259,160 @@ def render_salary_management_page(ctx):
         elif not search_q:
             st.info("💡 Nhập họ tên cán bộ vào ô tìm kiếm ở trên để bắt đầu quản lý lương.")
 
+        # (Chức năng tạo bảng lương tháng đã chuyển sang tab "📅 Tạo bảng lương tháng")
+
     # =========================================================
-    # TAB THÔNG BÁO LƯƠNG (giữ nguyên)
+        # (Đã chuyển sang tab "📅 Tạo bảng lương tháng")
+
     # =========================================================
-    with tab_thong_bao:
+    # TAB TẠO BẢNG LƯƠNG THÁNG (mới)
+    # =========================================================
+    with tab_tao_bang:
+        import tkinter as tk
+        from tkinter import filedialog
+
+        def _chon_thu_muc(duong_dan_hien_tai: str) -> str:
+            """Mở cửa sổ chọn thư mục (chỉ hoạt động khi chạy local trên máy tính)."""
+            root = tk.Tk()
+            root.withdraw()
+            root.attributes("-topmost", True)
+            thu_muc = filedialog.askdirectory(
+                initialdir=duong_dan_hien_tai if duong_dan_hien_tai else None,
+                title="Chọn thư mục",
+            )
+            root.destroy()
+            return thu_muc or duong_dan_hien_tai
+
+        st.markdown("### 📅 Tạo bảng lương tháng mới (Mẫu số 20)")
+        st.caption("Sao chép bảng tháng gần nhất, đổi tên và cập nhật từ database. Chỉ Admin/Manager/Kế toán được dùng.")
+
+        # Kiểm tra quyền
+        user_role = getattr(ctx, "role", None) or st.session_state.get("role", "")
+        can_create = user_role in ("admin", "manager", "ke_toan")
+
+        if not can_create:
+            st.warning("⚠️ Bạn không có quyền tạo bảng lương tháng.")
+        else:
+            # Lưu đường dẫn thư mục (local, không gửi lên cloud)
+            if "luong_folder_path" not in st.session_state:
+                st.session_state["luong_folder_path"] = ""
+            if "bien_dong_folder_path" not in st.session_state:
+                st.session_state["bien_dong_folder_path"] = ""
+            if "luu_tru_bien_dong_folder_path" not in st.session_state:
+                st.session_state["luu_tru_bien_dong_folder_path"] = ""
+
+            st.markdown("#### 📁 Chọn thư mục quản lý")
+            c1, c2, c3 = st.columns(3)
+            with c1:
+                st.text_input(
+                    "Thư mục bảng lương",
+                    value=st.session_state["luong_folder_path"],
+                    placeholder="Chọn thư mục chứa file Excel lương...",
+                )
+                if st.button("📁 Chọn", key="btn_chon_luong_folder", width='stretch'):
+                    moi = _chon_thu_muc(st.session_state["luong_folder_path"])
+                    st.session_state["luong_folder_path"] = moi
+                    st.rerun()
+            with c2:
+                st.text_input(
+                    "Thư mục biến động (mới)",
+                    value=st.session_state["bien_dong_folder_path"],
+                    placeholder="Chọn thư mục chứa file biến động...",
+                )
+                if st.button("📁 Chọn", key="btn_chon_bien_dong_folder", width='stretch'):
+                    moi = _chon_thu_muc(st.session_state["bien_dong_folder_path"])
+                    st.session_state["bien_dong_folder_path"] = moi
+                    st.rerun()
+            with c3:
+                st.text_input(
+                    "Thư mục lưu trữ biến động",
+                    value=st.session_state["luu_tru_bien_dong_folder_path"],
+                    placeholder="Chọn thư mục lưu file đã phân tích...",
+                )
+                if st.button("📁 Chọn", key="btn_chon_luu_tru_folder", width='stretch'):
+                    moi = _chon_thu_muc(st.session_state["luu_tru_bien_dong_folder_path"])
+                    st.session_state["luu_tru_bien_dong_folder_path"] = moi
+                    st.rerun()
+
+            st.markdown("---")
+
+            # Kiểm tra và cài đặt skill
+            skill_name = "tao_bang_luong_thang_m20"
+            from skill_manager import can_use_skill as _can_use_skill
+            has_skill = _can_use_skill(skill_name, ctx.username)
+
+            if not has_skill:
+                if st.button("⬇️ Tải/Cài đặt skill tạo bảng lương tháng", key="btn_install_skill", type="primary", width='stretch'):
+                    from skill_manager import add_allowed_user as _add_allowed_user
+                    _add_allowed_user(skill_name, ctx.username)
+                    st.success(f"✅ Đã cài đặt skill '{skill_name}' cho bạn.")
+                    st.rerun()
+            else:
+                st.info(f"✅ Skill '{skill_name}' đã có sẵn cho bạn.")
+
+            st.markdown("---")
+
+            # Nut tao bang luong thang
+            m_cols = st.columns([1, 1, 2])
+            with m_cols[0]:
+                m_thang = st.number_input("Tháng", min_value=1, max_value=12, value=12, key="m20_create_thang")
+            with m_cols[1]:
+                m_nam = st.number_input("Năm", min_value=2020, max_value=2030, value=2026, key="m20_create_nam")
+            with m_cols[2]:
+                st.write("")
+                st.write("")
+
+            if st.button("📋 Tạo bảng lương tháng", key="btn_tao_bang_luong", type="primary", width='stretch'):
+                if not st.session_state.get("luong_folder_path"):
+                    st.error("❌ Vui lòng chọn thư mục quản lý bảng lương trước.")
+                elif not has_skill:
+                    st.error("❌ Vui lòng cài đặt skill trước khi tạo bảng lương.")
+                else:
+                    with st.spinner("⏳ Đang tạo bảng lương tháng..."):
+                        result = run_skill(
+                            skill_name=skill_name,
+                            args={
+                                "thang": int(m_thang),
+                                "nam": int(m_nam),
+                                "folder_path": st.session_state["luong_folder_path"],
+                            },
+                            username=ctx.username,
+                            allowed_profiles=ctx.allowed_profiles,
+                        )
+                    if "error" in result:
+                        if result.get("file_exists"):
+                            st.warning(f"⚠️ {result['error']}")
+                            if st.button("✅ Đồng ý ghi đè file", key="btn_ghi_de", type="primary"):
+                                result2 = run_skill(
+                                    skill_name=skill_name,
+                                    args={
+                                        "thang": int(m_thang),
+                                        "nam": int(m_nam),
+                                        "folder_path": st.session_state["luong_folder_path"],
+                                        "overwrite": True,
+                                    },
+                                    username=ctx.username,
+                                    allowed_profiles=ctx.allowed_profiles,
+                                )
+                                if "error" in result2:
+                                    st.error(f"❌ {result2['error']}")
+                                else:
+                                    st.success(f"✅ {result2['message']}")
+                                    st.info(f"File mới: {result2.get('dst_file', '')}")
+                                    st.info(f"Sửa: {result2.get('sua', 0)} | Giữ nguyên: {result2.get('bo', 0)}")
+                                    if result2.get("khong_tim_thay"):
+                                        st.warning(f"⚠️ Không tìm thấy: {', '.join(result2['khong_tim_thay'])}")
+                        else:
+                            st.error(f"❌ {result['error']}")
+                    else:
+                        st.success(f"✅ {result['message']}")
+                        st.info(f"File nguồn: {result.get('src_file', '')}")
+                        st.info(f"File mới: {result.get('dst_file', '')}")
+                        st.info(f"Sửa: {result.get('sua', 0)} | Giữ nguyên: {result.get('bo', 0)}")
+                        if result.get("khong_tim_thay"):
+                            st.warning(f"⚠️ Không tìm thấy: {', '.join(result['khong_tim_thay'])}")
+
+    # =========================================================
         h_title, h_cfg = st.columns([6, 1])
         with h_title:
             st.markdown("### 📋 Thông báo lương")

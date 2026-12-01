@@ -579,6 +579,496 @@ def ensure_quan_ly_lich_lam_viec_skill() -> bool:
 
 
 # ============================================================
+# Skill mac dinh: Tao bang luong thang moi (Mau so 20, chay local)
+# ============================================================
+TAO_BANG_LUONG_THANG_CODE = '''def execute(args, ctx):
+    """Tao bang luong thang moi tu bang thang cu, chay local tren may ke toan."""
+    from storage import load_json_from_db
+    from datetime import datetime
+    import os
+    import glob
+    import shutil
+    import openpyxl
+    from openpyxl.styles import Font
+
+    thang = int(args.get("thang", datetime.now().month))
+    nam = int(args.get("nam", datetime.now().year))
+    folder_path = str(args.get("folder_path", "")).strip()
+    overwrite = bool(args.get("overwrite", False))
+
+    if not folder_path or not os.path.isdir(folder_path):
+        return {"error": "Thu muc quan ly bang luong khong hop le."}
+
+    # Ten file moi: mm_yyyy.xlsx
+    dst_name = f"{thang:02d}_{nam}.xlsx"
+    dst_file = os.path.join(folder_path, dst_name)
+
+    # Neu file thang moi da ton tai -> yeu cau xac nhan ghi de
+    if os.path.exists(dst_file) and not overwrite:
+        return {
+            "error": f"File {dst_name} da ton tai. Ban co muon ghi de khong?",
+            "file_exists": True,
+            "dst_file": dst_file,
+            "thang": thang,
+            "nam": nam,
+        }
+
+    # Tim file thang gan nhat trong thu muc (theo ten mm_yyyy hoac mm-yyyy)
+    xlsx_files = sorted(glob.glob(os.path.join(folder_path, "*.xlsx")))
+    if not xlsx_files:
+        return {"error": "Khong tim thay file Excel nao trong thu muc."}
+
+    def _parse_thang_nam_from_name(fname):
+        base = os.path.splitext(os.path.basename(fname))[0]
+        for sep in ("_", "-"):
+            parts = base.split(sep)
+            if len(parts) == 2:
+                try:
+                    t = int(parts[0])
+                    n = int(parts[1])
+                    if 1 <= t <= 12 and 2000 <= n <= 2100:
+                        return n, t
+                except Exception:
+                    continue
+        # Neu khong parse duoc, tra ve thoi gian sua file cuoi cung
+        mtime = os.path.getmtime(fname)
+        dt = datetime.fromtimestamp(mtime)
+        return dt.year, dt.month
+
+    # Sap xep theo nam/thang giam dan de lay thang gan nhat
+    xlsx_files_with_date = []
+    for f in xlsx_files:
+        n, t = _parse_thang_nam_from_name(f)
+        xlsx_files_with_date.append((n, t, f))
+    xlsx_files_with_date.sort(key=lambda x: (x[0], x[1]), reverse=True)
+
+    src_file = xlsx_files_with_date[0][2]
+    src_nam, src_thang = xlsx_files_with_date[0][0], xlsx_files_with_date[0][1]
+
+    # Doc du lieu tu Supabase (salary_profiles)
+    profiles = load_json_from_db("salary_profiles") or {}
+
+    # Xay map ten + email -> du lieu bien dong gan nhat TRUOC thang muc tieu
+    latest_map = {}
+    target_key = (nam, thang)
+    for key, rec in profiles.items():
+        if not isinstance(rec, dict):
+            continue
+        lich_su = rec.get("lich_su_bien_dong_luong", [])
+        if not isinstance(lich_su, list) or not lich_su:
+            continue
+
+        # Sap xep theo nam/thang tang dan
+        def _sort_key(item):
+            try:
+                return (int(item.get("nam", 0) or 0), int(item.get("thang", 0) or 0))
+            except Exception:
+                return (0, 0)
+        lich_su_sorted = sorted(lich_su, key=_sort_key)
+
+        # Lay lan bien dong gan nhat TRUOC thang muc tieu
+        latest = None
+        for item in lich_su_sorted:
+            item_nam = int(item.get("nam", 0) or 0)
+            item_thang = int(item.get("thang", 0) or 0)
+            if (item_nam, item_thang) < target_key:
+                latest = item
+            else:
+                break  # Vi da sap xep tang dan, khong can tim nua
+
+        # Neu khong co lan bien dong nao truoc thang muc tieu -> bo qua nguoi nay
+        if latest is None:
+            continue
+
+        ho_ten = str(rec.get("ho_va_ten", key)).strip()
+        email = str(rec.get("email", "")).strip()
+        latest_map[(ho_ten, email)] = {
+            "ho_va_ten": ho_ten,
+            "email": email,
+            "tien_luong": latest.get("tien_luong", ""),
+            "tong_cong": latest.get("tong_cong", ""),
+            "he_so_luong": latest.get("he_so_luong", ""),
+            "phu_cap": latest.get("phu_cap", ""),
+            "pc_ld": latest.get("pc_ld", ""),
+        }
+
+    # Copy file thang cu sang file moi
+    try:
+        shutil.copy2(src_file, dst_file)
+    except Exception as e:
+        return {"error": f"Khong copy file mau: {e}"}
+
+    # Mo file Excel moi vua copy
+    try:
+        wb = openpyxl.load_workbook(dst_file)
+    except Exception as e:
+        return {"error": f"Khong mo duoc file moi: {e}"}
+
+    # Chon sheet chua cot "Ho va ten"
+    ws = None
+    for sheet_name in wb.sheetnames:
+        s = wb[sheet_name]
+        for r in range(1, min(20, s.max_row) + 1):
+            for c in range(1, min(10, s.max_column) + 1):
+                cell = s.cell(row=r, column=c)
+                if cell.value and "Họ và tên" in str(cell.value):
+                    ws = s
+                    break
+            if ws:
+                break
+        if ws:
+            break
+    if not ws:
+        return {"error": "Khong tim thay sheet chua cot 'Ho va ten' trong file Excel mau."}
+
+    # Tim hang header chua "Ho va ten"
+    header_row = None
+    for r in range(1, min(20, ws.max_row) + 1):
+        for c in range(1, min(10, ws.max_column) + 1):
+            cell = ws.cell(row=r, column=c)
+            if cell.value and "Họ và tên" in str(cell.value):
+                header_row = r
+                break
+        if header_row:
+            break
+
+    if not header_row:
+        return {"error": "Khong tim thay cot 'Ho va ten' trong file Excel mau."}
+
+    # Xay map cot: ten cot -> chi so cot
+    header = [str(ws.cell(row=header_row, column=c).value or "").strip() for c in range(1, ws.max_column + 1)]
+
+    def _col_idx(name):
+        for j, h in enumerate(header):
+            if name.lower() in h.lower():
+                return j + 1
+        return -1
+
+    col_ten = _col_idx("Họ và tên")
+    col_email = _col_idx("Email")
+
+    # Cac cot co the cap nhat (khong chua cong thuc)
+    updatable_cols = {}
+    for name in ["Hệ số lương", "Tiền lương", "Tổng cộng", "Phụ cấp", "PCCU", "PC LĐ"]:
+        idx = _col_idx(name)
+        if idx > 0:
+            updatable_cols[name] = idx
+
+    # Font mau do
+    red_font = Font(color="FF0000")
+
+    # Duyet tung hang du lieu
+    sua_count = 0
+    bo_count = 0
+    khong_tim_thay = []
+
+    for r in range(header_row + 1, ws.max_row + 1):
+        row_ten = ws.cell(row=r, column=col_ten).value if col_ten > 0 else None
+        if not row_ten or str(row_ten).strip() == "":
+            continue
+        row_ten = str(row_ten).strip()
+        if row_ten.lower() in ("tổng cộng", "tong cong", "stt", "người lập bảng", "nguoi lap bang"):
+            continue
+
+        row_email = ""
+        if col_email > 0:
+            v = ws.cell(row=r, column=col_email).value
+            if v:
+                row_email = str(v).strip()
+
+        # Tim trong database: chinh xac ten, neu trung ten thi them email
+        matched = None
+        candidates = [(k, v) for k, v in latest_map.items() if k[0].lower() == row_ten.lower()]
+        if len(candidates) == 1:
+            matched = candidates[0][1]
+        elif len(candidates) > 1:
+            # Trung ten -> loc theo email
+            for k, v in candidates:
+                if k[1].lower() == row_email.lower():
+                    matched = v
+                    break
+            if not matched:
+                khong_tim_thay.append(f"{row_ten} (trung ten, can email)")
+                continue
+        else:
+            # Khong tim theo ten -> thu tim theo email
+            if row_email:
+                for k, v in latest_map.items():
+                    if k[1].lower() == row_email.lower():
+                        matched = v
+                        break
+            if not matched:
+                khong_tim_thay.append(row_ten)
+                continue
+
+        # Cap nhat cac cot co the (khong chua cong thuc)
+        for name, idx in updatable_cols.items():
+            cell = ws.cell(row=r, column=idx)
+            # Neu o chua cong thuc (bat dau bang =) thi bo qua
+            if isinstance(cell.value, str) and cell.value.strip().startswith("="):
+                continue
+            db_val = matched.get(name, "")
+            if db_val in (None, ""):
+                continue  # Database khong co gia tri -> de nguyen
+            cell_str = str(cell.value).strip() if cell.value is not None else ""
+            db_str = str(db_val).strip()
+            if cell_str != db_str:
+                cell.value = db_val
+                cell.font = red_font
+                sua_count += 1
+            else:
+                bo_count += 1
+
+    # Luu file moi
+    try:
+        wb.save(dst_file)
+    except Exception as e:
+        return {"error": f"Khong luu duoc file: {e}"}
+
+    return {
+        "message": f"Da tao bang luong thang {thang:02d}/{nam}: {dst_name}.",
+        "thang": thang,
+        "nam": nam,
+        "src_file": src_file,
+        "dst_file": dst_file,
+        "sua": sua_count,
+        "bo": bo_count,
+        "khong_tim_thay": khong_tim_thay[:10],
+    }
+'''
+
+
+def ensure_tao_bang_luong_thang_m20_skill() -> bool:
+    """Dang ky Skill tao bang luong thang moi (Mau so 20, chay local) neu chua ton tai."""
+    if skill_exists("tao_bang_luong_thang_m20"):
+        return True
+    return create_skill(
+        skill_name="tao_bang_luong_thang_m20",
+        creator="system",
+        description=(
+            "Tao bang luong thang moi tu bang thang cu (Mau so 20, chay local). "
+            "Sao chep file thang gan nhat, doi ten thanh mm_yyyy.xlsx, doc du lieu "
+            "tu salary_profiles (lan bien dong gan nhat truoc thang muc tieu), cap nhat "
+            "cac cot khong chua cong thuc, to mau do o da thay doi. Hoi truoc khi ghi de."
+        ),
+        code=TAO_BANG_LUONG_THANG_CODE,
+        allowed_users=["admin"],
+    )
+
+
+# ============================================================
+# Skill mac dinh: Quan ly tai lieu bien dong luong (chay ngang)
+# ============================================================
+QUAN_LY_TAI_LIEU_BIEN_DONG_CODE = '''def execute(args, ctx):
+    """Quan ly tai lieu bien dong luong: quet thu muc bien_dong, phan tai boi Gemini, dong bo len Supabase."""
+    from storage import load_json_from_db, save_json_to_db
+    from datetime import datetime
+    import os
+    import glob
+    import shutil
+    import json
+
+    # Lay tham so
+    bien_dong_dir = str(args.get("bien_dong_dir", "")).strip()
+    luu_tru_dir = str(args.get("luu_tru_dir", "")).strip()
+    thang = int(args.get("thang", datetime.now().month))
+    nam = int(args.get("nam", datetime.now().year))
+
+    if not bien_dong_dir or not os.path.isdir(bien_dong_dir):
+        return {"error": "Thu muc bien_dong khong hop le."}
+    if not luu_tru_dir:
+        luu_tru_dir = os.path.join(os.path.dirname(bien_dong_dir), "luu_tru_bien_dong")
+    os.makedirs(luu_tru_dir, exist_ok=True)
+
+    # Lay danh sach file can xu ly
+    exts = ("*.pdf", "*.jpg", "*.jpeg", "*.png", "*.docx", "*.doc")
+    files = []
+    for ext in exts:
+        files.extend(glob.glob(os.path.join(bien_dong_dir, ext)))
+    files.sort()
+
+    if not files:
+        return {"message": "Khong co file tai lieu bien dong moi can xu ly.", "processed": 0}
+
+    # Doc salary_profiles de map ten/email -> key
+    profiles = load_json_from_db("salary_profiles") or {}
+    name_to_key = {}
+    for key, rec in profiles.items():
+        if not isinstance(rec, dict):
+            continue
+        ho_ten = str(rec.get("ho_va_ten", key)).strip()
+        email = str(rec.get("email", "")).strip()
+        name_to_key[ho_ten.lower()] = {"key": key, "ho_va_ten": ho_ten, "email": email}
+
+    # Dem so thu tu hien tai trong thang
+    stt = 1
+    processed = []
+    errors = []
+
+    for fpath in files:
+        fname = os.path.basename(fpath)
+        try:
+            # Doc noi dung file de giai ma bang Gemini
+            file_bytes = None
+            file_type = ""
+            if fname.lower().endswith(".pdf"):
+                file_type = "pdf"
+                import pymupdf
+                with pymupdf.open(stream=open(fpath, "rb").read(), filetype="pdf") as doc:
+                    text = "\\n".join(page.get_text() for page in doc)
+                file_bytes = text.encode("utf-8")
+            elif fname.lower().endswith((".jpg", ".jpeg", ".png")):
+                file_type = "image"
+                file_bytes = open(fpath, "rb").read()
+            elif fname.lower().endswith((".docx", ".doc")):
+                file_type = "document"
+                import mammoth
+                with open(fpath, "rb") as f:
+                    result = mammoth.convert_to_html(f)
+                text = result.value
+                file_bytes = text.encode("utf-8")
+            else:
+                errors.append(f"{fname}: khong ho tro loai file")
+                continue
+
+            # Goi Gemini de trich thong tin bien dong
+            prompt = (
+                "Ban la tro ly kiem toan luong. Hay doc tai lieu sau va trich xuat thong tin bien dong luong:\\n\\n"
+                "1. Ho va ten can bien dong\\n"
+                "2. Ngay co hieu luc (dd/mm/yyyy)\\n"
+                "3. Ngay tao bien dong (dd/mm/yyyy)\\n"
+                "4. Ly do bien dong\\n"
+                "5. Tien luong moi (neu co)\\n"
+                "6. Tong cong moi (neu co)\\n"
+                "7. He so luong moi (neu co)\\n"
+                "Tra ve CHI mot doi tuong JSON thuan khiet, khong markdown:\\n"
+                '{"ho_ten": "...", "ngay_co_hieu_luc": "...", "ngay_tao_bien_dong": "...", "ly_do_bien_dong": "...", "tien_luong": "...", "tong_cong": "...", "he_so_luong": "..."}\\n'
+                "Neu trương nao khong co, de chuoi rong.\\n\\nNoi dung tai lieu:\\n"
+            )
+            if file_type == "pdf":
+                prompt += file_bytes.decode("utf-8")[:4000]
+            elif file_type == "image":
+                # Anh can goi Gemini vision, nhung o day chi co the xu li text
+                errors.append(f"{fname}: file anh can xu ly boi Gemini Vision, bo qua trong version nay")
+                continue
+            else:
+                prompt += file_bytes.decode("utf-8")[:4000]
+
+            try:
+                from ai_client import generate_gemini_text_real
+                resp = generate_gemini_text_real(prompt)
+                if not resp:
+                    errors.append(f"{fname}: Gemini khong tra ve ket qua")
+                    continue
+                resp = resp.strip()
+                if resp.startswith("```json"):
+                    resp = resp[7:]
+                if resp.startswith("```"):
+                    resp = resp[3:]
+                if resp.endswith("```"):
+                    resp = resp[:-3]
+                data = json.loads(resp)
+            except Exception as e:
+                errors.append(f"{fname}: loi giai ma JSON - {e}")
+                continue
+
+            # Tim nguoi dung trong profiles
+            ho_ten = str(data.get("ho_ten", "")).strip()
+            matched_key = None
+            matched_info = None
+            if ho_ten:
+                info = name_to_key.get(ho_ten.lower())
+                if info:
+                    matched_key = info["key"]
+                    matched_info = info
+
+            if not matched_key:
+                errors.append(f"{fname}: khong tim thay can bo '{ho_ten}' trong du lieu luong")
+                continue
+
+            # Doc ho so cu
+            rec = load_json_from_db(matched_key) or {}
+            lich_su = rec.get("lich_su_bien_dong_luong", [])
+            if not isinstance(lich_su, list):
+                lich_su = []
+
+            # Tao so thu tu: STT_mm_yyyy
+            so_thu_tu = f"{stt:03d}_{thang:02d}_{nam}"
+            stt += 1
+
+            # Tao ban ghi bien dong moi
+            bien_dong_moi = {
+                "nam": str(nam),
+                "thang": str(thang),
+                "so_thu_tu_bien_dong": so_thu_tu,
+                "ngay_co_hieu_luc": str(data.get("ngay_co_hieu_luc", "")),
+                "ngay_tao_bien_dong": str(data.get("ngay_tao_bien_dong", datetime.now().strftime("%d/%m/%Y"))),
+                "ly_do_bien_dong": str(data.get("ly_do_bien_dong", "")),
+                "tien_luong": str(data.get("tien_luong", "")),
+                "tong_cong": str(data.get("tong_cong", "")),
+                "he_so_luong": str(data.get("he_so_luong", "")),
+                "ghi_chu": f"Tu tai lieu: {fname}",
+            }
+            lich_su.append(bien_dong_moi)
+            rec["lich_su_bien_dong_luong"] = lich_su
+            rec["cap_nhat_luc"] = datetime.now().strftime("%d/%m/%Y %H:%M:%S")
+
+            # Luu len Supabase
+            ok = save_json_to_db(matched_key, rec)
+            if not ok:
+                errors.append(f"{fname}: khong luu duoc len Supabase")
+                continue
+
+            # Doi ten file va di chuyen sang luu tru
+            ext = os.path.splitext(fname)[1]
+            new_fname = f"{so_thu_tu}{ext}"
+            dst_fpath = os.path.join(luu_tru_dir, new_fname)
+            # Neu file da ton tai, them so
+            counter = 1
+            while os.path.exists(dst_fpath):
+                new_fname = f"{so_thu_tu}_{counter}{ext}"
+                dst_fpath = os.path.join(luu_tru_dir, new_fname)
+                counter += 1
+            shutil.move(fpath, dst_fpath)
+
+            processed.append({
+                "file_goc": fname,
+                "file_moi": new_fname,
+                "can_bo": ho_ten,
+                "so_thu_tu": so_thu_tu,
+                "luu_supabase": True,
+            })
+
+        except Exception as e:
+            errors.append(f"{fname}: loi - {e}")
+
+    return {
+        "message": f"Da xu ly {len(processed)} file tai lieu bien dong.",
+        "processed": len(processed),
+        "chi_tiet": processed,
+        "loai": errors[:10],
+    }
+'''
+
+
+def ensure_quan_ly_tai_lieu_bien_dong_skill() -> bool:
+    """Dang ky Skill quan ly tai lieu bien dong luong neu chua ton tai."""
+    if skill_exists("quan_ly_tai_lieu_bien_dong"):
+        return True
+    return create_skill(
+        skill_name="quan_ly_tai_lieu_bien_dong",
+        creator="system",
+        description=(
+            "Quan ly tai lieu bien dong luong (chay ngang). Quet thu muc bien_dong, "
+            "dung Gemini phan tai file anh/PDF, trích thong tin bien dong, dong bo len "
+            "Supabase voi so thu tu STT_mm_yyyy, roi di chuyen file sang luu tru."
+        ),
+        code=QUAN_LY_TAI_LIEU_BIEN_DONG_CODE,
+        allowed_users=["admin"],
+    )
+
+
+# ============================================================
 # SKILL TREE CONFIG (cay thu muc skill rieng cho moi user)
 # ============================================================
 SKILL_TREE_PREFIX = "skill_tree_"
