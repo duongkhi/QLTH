@@ -16,7 +16,10 @@ if sys.platform.startswith("win"):
 
 import streamlit as st
 
-from config import init_session_state, UserContext
+from config import (
+    init_session_state, UserContext,
+    PAGE_PERMISSIONS, DEFAULT_PAGE_BY_ROLE,
+)
 from user_service import load_auth_config, compute_allowed_profiles, get_own_profile
 from storage import get_all_existing_profiles
 from ui.sidebar import render_sidebar
@@ -31,6 +34,15 @@ from ui.admin_dashboard import render_admin_dashboard
 from ui.notification_ui import render_notification_page
 from ui.local_session import load_local_session, clear_local_session
 from name_mapping import sync_name_mapping
+
+# Import trang mới từ pages/ (dùng làm skeleton, gọi nội dung cũ từ ui/)
+from pages.dashboard import render_dashboard
+from pages.profile import render_profile
+from pages.salary import render_salary
+from pages.finance import render_finance
+from pages.journal import render_journal
+from pages.knowledge import render_knowledge
+from pages.settings import render_settings
 
 st.set_page_config(
     page_title="Hệ Thống Hồ Sơ & AI Agent",
@@ -54,9 +66,97 @@ st.markdown(
     <script>
     (function() {{
         var root = document.documentElement;
-        root.setAttribute("data-theme", { "dark" if _dark else "light" });
+        root.setAttribute("data-theme", {"\"dark\"" if _dark else "\"light\""});
     }})();
     </script>
+    """,
+    unsafe_allow_html=True,
+)
+
+# =========================================================
+# CSS ĐỘNG: Tính toán font size theo độ phân giải màn hình
+# Sử dụng rem (relative to root font-size) để font co giãn linh hoạt
+# =========================================================
+st.markdown(
+    """
+    <script>
+    (function() {
+        function applyResponsiveFont() {
+            var w = window.innerWidth || document.documentElement.clientWidth || document.body.clientWidth;
+            var root = document.documentElement;
+
+            // Tính toán font size cơ bản theo chiều rộng màn hình
+            // Tăng cỡ chữ cơ bản lên để dễ đọc hơn trên mọi màn hình
+            var basePx;
+            if (w < 480) {
+                basePx = 15;
+            } else if (w < 768) {
+                basePx = 16;
+            } else if (w < 1024) {
+                basePx = 17;
+            } else if (w < 1440) {
+                basePx = 18;
+            } else {
+                basePx = 20;
+            }
+
+            // Giới hạn trong khoảng an toàn
+            if (basePx < 14) basePx = 14;
+            if (basePx > 22) basePx = 22;
+
+            // Áp dụng lên root font-size (tất cả các đơn vị rem sẽ tuân theo)
+            root.style.fontSize = basePx + "px";
+        }
+
+        // Chạy ngay khi load
+        applyResponsiveFont();
+
+        // Chạy lại khi thay đổi kích thước cửa sổ
+        window.addEventListener("resize", function() {
+            clearTimeout(window._fontResizeTimer);
+            window._fontResizeTimer = setTimeout(applyResponsiveFont, 150);
+        });
+    })();
+    </script>
+    <style>
+    /* Override font-size base từ CSS tĩnh sang rem để responsive */
+    html, body, [class*="css"] {
+        font-size: 1.125rem !important; /* ~= 18px trên màn hình lớn */
+    }
+    :root {
+        --font-size-base: 1.125rem !important;
+        --font-size-sm: 1rem !important;
+        --font-size-xs: 0.875rem !important;
+        --font-size-lg: 1.25rem !important;
+        --font-size-xl: 1.5rem !important;
+    }
+    h1 { font-size: 2rem !important; }
+    h2 { font-size: 1.75rem !important; }
+    h3 { font-size: 1.5rem !important; }
+    .stMarkdown p, .stMarkdown li, .stMarkdown div {
+        font-size: 1.125rem !important;
+    }
+    .stButton button, .stFormSubmitButton button, .stDownloadButton button {
+        font-size: 1.125rem !important;
+        padding: 10px 16px !important;
+    }
+    .stTextInput input, .stTextArea textarea, .stNumberInput input,
+    .stSelectbox div[data-baseweb="select"] > div,
+    .stMultiSelect div[data-baseweb="select"] > div,
+    .stDateInput input, .stTimeInput input {
+        font-size: 1.125rem !important;
+    }
+    .stCaption, .stCaption p, .stCaption span {
+        font-size: 1rem !important;
+    }
+    .stDataFrame, .stDataEditor {
+        font-size: 1rem !important;
+    }
+    .stSelectbox label, .stTextInput label, .stTextArea label,
+    .stNumberInput label, .stCheckbox label, .stRadio label {
+        font-size: 1rem !important;
+    }
+    </style>
     """,
     unsafe_allow_html=True,
 )
@@ -267,28 +367,52 @@ with col_main:
         unsafe_allow_html=True,
     )
     mode = st.session_state.get(
-        "view_mode", "admin_dashboard" if ctx.role == "admin" else "public_profile"
+        "view_mode", DEFAULT_PAGE_BY_ROLE.get(ctx.role, "public_profile")
     )
 
     if not is_logged_in and mode != "public_profile":
         mode = "public_profile"
         st.session_state.view_mode = "public_profile"
 
+    # Kiểm tra quyền truy cập trang theo PAGE_PERMISSIONS
+    allowed_pages = PAGE_PERMISSIONS.get(ctx.role, [])
+    if mode not in allowed_pages and mode not in (
+        "skill_run",  # cho phép chạy skill nếu đã được chọn từ sidebar
+    ):
+        st.error(
+            f"🚫 Bạn ({ctx.role}) không có quyền truy cập trang '{mode}'. "
+            f"Vui lòng liên hệ Admin để cấp quyền."
+        )
+        mode = DEFAULT_PAGE_BY_ROLE.get(ctx.role, "public_profile")
+        st.session_state.view_mode = mode
+
     if mode == "public_profile":
         render_public_profile(ctx, st.session_state.viewing_profile)
     elif mode == "settings":
-        render_settings_page(ctx)
+        render_settings(ctx)
+    elif mode == "dashboard":
+        render_dashboard(ctx)
+    elif mode == "profile":
+        render_profile(ctx)
+    elif mode == "salary":
+        render_salary(ctx)
+    elif mode == "finance":
+        render_finance(ctx)
+    elif mode == "journal":
+        render_journal(ctx)
+    elif mode == "knowledge":
+        render_knowledge(ctx)
+    elif mode == "user_admin":
+        if ctx.role == "admin":
+            render_user_admin_page(ctx)
+        else:
+            st.error("🚫 Chỉ quản trị viên mới có quyền truy cập trang này.")
     elif mode == "workspace":
         allowed_tools = user_record.get("allowed_tools", [])
         if ctx.role == "admin" or allowed_tools:
             render_workspace_module(ctx, allowed_tools)
         else:
             st.warning("⚠️ Bạn chưa được cấp quyền truy cập công cụ nghiệp vụ.")
-    elif mode == "user_admin":
-        if ctx.role == "admin":
-            render_user_admin_page(ctx)
-        else:
-            st.error("🚫 Chỉ quản trị viên mới có quyền truy cập trang này.")
     elif mode == "admin_dashboard":
         if ctx.role == "admin":
             render_admin_dashboard(ctx)
@@ -319,8 +443,3 @@ with col_main:
             render_journal_admin_page(ctx)
         else:
             st.error("🚫 Chỉ quản trị viên mới có quyền truy cập trang này.")
-    elif mode == "salary":
-        if ctx.role in ("admin", "manager"):
-            render_salary_management_page(ctx)
-        else:
-            st.error("🚫 Chỉ Admin/Quản lý mới có quyền truy cập trang này.")

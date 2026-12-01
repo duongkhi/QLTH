@@ -2,7 +2,7 @@
 # Sidebar bên trái: tài khoản, công cụ quản trị, chat box, dark mode toggle.
 # Có nút thu gọn / mở sidebar. Chiếm khoảng 30% chiều rộng màn hình.
 import streamlit as st
-from config import UserContext
+from config import UserContext, SKILL_GROUPS, PAGE_PERMISSIONS, DEFAULT_PAGE_BY_ROLE
 from ui.local_session import clear_local_session
 from storage import load_user_profile
 from skill_manager import (
@@ -119,6 +119,7 @@ def _render_admin_tools(ctx: UserContext):
         ("💰 Quản trị lương", "salary"),
         ("📦 Sản phẩm khoa học", "journal_admin"),
         ("🗄️ Quản lý dữ liệu", "data_management"),
+        ("📚 Tri thức nội bộ", "knowledge"),
         ("🛠️ Quản trị Skill", "skill_admin"),
     ]
 
@@ -127,11 +128,60 @@ def _render_admin_tools(ctx: UserContext):
         admin_buttons.insert(0, ("🛡️ Quản trị người dùng", "user_admin"))
 
     for label, mode in admin_buttons:
+        allowed = PAGE_PERMISSIONS.get(ctx.role, [])
+        if mode not in allowed and mode not in ("skill_admin", "skill_run"):
+            continue
         if st.button(label, key=f"nav_{mode}", width='stretch'):
             st.session_state.view_mode = mode
             st.session_state.pop("_run_skill_name", None)
             st.session_state.pop("_run_skill_description", None)
             st.rerun()
+
+
+def _render_skill_groups(ctx: UserContext):
+    """Hiển thị nhóm skill theo SKILL_GROUPS (kế toán, lương, bảo hiểm, hoàn thành văn bản)."""
+    is_logged_in = st.session_state.get("logged_in", False)
+    if not is_logged_in:
+        return
+
+    st.markdown('<div class="sb-section-title">⚙️ Skill theo nhóm</div>', unsafe_allow_html=True)
+
+    for group_key, group_info in SKILL_GROUPS.items():
+        with st.expander(f"🔧 {group_info['label']}", expanded=False):
+            st.caption(group_info["description"])
+            # Lấy skill đã enable của user (từ skill tree trên Supabase)
+            try:
+                from skill_manager import get_user_skill_tree
+                user_tree = get_user_skill_tree(ctx.username)
+            except Exception:
+                user_tree = []
+            enabled_names = set()
+            for g in user_tree:
+                for s in g.get("skills", []):
+                    enabled_names.add(s["name"])
+
+            # Danh sách skill có sẵn trong nhóm này (để biết tên/label)
+            from skills.groups.accounting import SKILL_LIST as ACCT
+            from skills.groups.salary import SKILL_LIST as SAL
+            from skills.groups.insurance import SKILL_LIST as INS
+            from skills.groups.document import SKILL_LIST as DOC
+            group_map = {"accounting": ACCT, "salary": SAL, "insurance": INS, "document": DOC}
+            skills_in_group = group_map.get(group_key, [])
+
+            # Chỉ hiển thị skill đã được enable
+            enabled_skills = [s for s in skills_in_group if s["name"] in enabled_names]
+
+            if enabled_skills:
+                for s in enabled_skills:
+                    skill_name = s.get("name", "")
+                    label = s.get("label", skill_name)
+                    if st.button(f"✅ {label}", key=f"skill_{group_key}_{skill_name}", width='stretch'):
+                        st.session_state["_run_skill_name"] = skill_name
+                        st.session_state["_run_skill_description"] = s.get("description", "")
+                        st.session_state.view_mode = "skill_run"
+                        st.rerun()
+            else:
+                st.caption("Chưa có skill nào được kích hoạt.")
 
 
 def _render_theme_toggle():
@@ -192,14 +242,23 @@ def render_sidebar(ctx: UserContext):
     # =========================================================
     # 2. CÔNG CỦ QUẢN TRỊ (chỉ admin / manager)
     # =========================================================
-    if is_logged_in and ctx.role in ("admin", "manager"):
+    if is_logged_in and ctx.role in ("admin", "manager", "ke_toan"):
         st.markdown('<div class="sb-section">', unsafe_allow_html=True)
         _render_admin_tools(ctx)
         st.markdown('</div>', unsafe_allow_html=True)
         st.markdown('<hr class="sb-divider">', unsafe_allow_html=True)
 
     # =========================================================
-    # 3. CHẾ ĐỘ HIỂN THỊ (dark/light)
+    # 3. SKILL THEO NHÓM (nếu đã đăng nhập)
+    # =========================================================
+    if is_logged_in:
+        st.markdown('<div class="sb-section">', unsafe_allow_html=True)
+        _render_skill_groups(ctx)
+        st.markdown('</div>', unsafe_allow_html=True)
+        st.markdown('<hr class="sb-divider">', unsafe_allow_html=True)
+
+    # =========================================================
+    # 4. CHẾ ĐỘ HIỂN THỊ (dark/light)
     # =========================================================
     st.markdown('<div class="sb-section">', unsafe_allow_html=True)
     st.markdown('<div class="sb-section-title">🎨 Giao diện</div>', unsafe_allow_html=True)
@@ -208,7 +267,7 @@ def render_sidebar(ctx: UserContext):
     st.markdown('<hr class="sb-divider">', unsafe_allow_html=True)
 
     # =========================================================
-    # 4. CHAT BOX
+    # 5. CHAT BOX
     # =========================================================
     st.markdown('<div class="sb-section">', unsafe_allow_html=True)
     st.markdown('<div class="sb-section-title">💬 Trợ lý AI</div>', unsafe_allow_html=True)
@@ -216,7 +275,7 @@ def render_sidebar(ctx: UserContext):
     st.markdown('</div>', unsafe_allow_html=True)
 
     # =========================================================
-    # 5. Nút thu gọn / mở (Streamlit button)
+    # 6. Nút thu gọn / mở (Streamlit button)
     # =========================================================
     _render_collapse_toggle(is_collapsed)
 

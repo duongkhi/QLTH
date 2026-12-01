@@ -91,3 +91,88 @@ def init_session_state():
     for k, v in DEFAULTS.items():
         if k not in st.session_state:
             st.session_state[k] = v
+
+
+# ============================================================
+# PHÂN QUYỀN TRANG: role -> danh sách trang được xem
+# ============================================================
+PAGE_PERMISSIONS = {
+    "admin": [
+        "dashboard", "profile", "salary", "finance",
+        "journal", "user_admin", "knowledge", "settings",
+    ],
+    "manager": [
+        "dashboard", "profile", "salary", "finance",
+        "journal", "knowledge", "settings",
+    ],
+    "ke_toan": [
+        "salary",
+    ],
+    "user": [
+        "profile", "settings",
+    ],
+    "guest": [
+        "profile",
+    ],
+}
+
+# Trang mặc định theo role (khi đăng nhập xong)
+DEFAULT_PAGE_BY_ROLE = {
+    "admin": "dashboard",
+    "manager": "dashboard",
+    "ke_toan": "salary",
+    "user": "profile",
+    "guest": "profile",
+}
+
+# ============================================================
+# NHÓM CHAT: LLM phân loại ý định rồi chọn nhóm xử lý
+# ============================================================
+CHAT_GROUPS = {
+    "general": {
+        "label": "Trả lời chung",
+        "description": "Chào hỏi, hỏi về hệ thống, không cần tra cứu dữ liệu cá nhân.",
+    },
+    "profile": {
+        "label": "Hồ sơ cá nhân",
+        "description": "Tra cứu thông tin một cán bộ, hồ sơ khoa học.",
+    },
+    "salary": {
+        "label": "Lương",
+        "description": "Tra cứu lương, biến động lương, thông báo lương.",
+    },
+    "finance": {
+        "label": "Tài chính",
+        "description": "Tra cứu đề tài, kinh phí, sổ chứng từ.",
+    },
+    "knowledge": {
+        "label": "Tri thức nội bộ",
+        "description": "Tra cứu quy chế, thông tư, định mức chi tiêu.",
+    },
+    "file": {
+        "label": "Xử lý file",
+        "description": "Đính kèm CV/PDF, trích xuất thông tin, cập nhật hồ sơ.",
+    },
+}
+
+# ============================================================
+# NHÓM SKILL: phân theo nhóm nghiệp vụ
+# ============================================================
+SKILL_GROUPS = {
+    "accounting": {
+        "label": "Kế toán",
+        "description": "Tổng hợp chi phí, xuất báo cáo kế toán, đối soát.",
+    },
+    "salary": {
+        "label": "Lương",
+        "description": "Tạo bảng lương M20, biến động lương, tính thuế BHXH.",
+    },
+    "insurance": {
+        "label": "Bảo hiểm",
+        "description": "Tính BHXH, BHYT, BHTN, quyết toán bảo hiểm.",
+    },
+    "document": {
+        "label": "Hoàn thành văn bản",
+        "description": "Điền mẫu biểu mẫu, soạn thảo đơn đề nghị, bản khai.",
+    },
+}

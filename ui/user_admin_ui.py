@@ -163,6 +163,99 @@ def _render_upload_section(
     return None
 
 
+def _render_skill_distribution(ctx: UserContext, uname: str, urec: dict):
+    """
+    Phân bố skill cho một user: liệt kê skill theo nhóm, toggle enable/disable.
+    Nếu enable, skill sẽ hiện ở sidebar của user đó.
+    """
+    from skill_manager import (
+        get_user_skill_tree, add_skill_to_user_tree, remove_skill_from_user_tree,
+    )
+    from config import SKILL_GROUPS
+    from skills.groups.accounting import SKILL_LIST as ACCT_SKILLS
+    from skills.groups.salary import SKILL_LIST as SAL_SKILLS
+    from skills.groups.insurance import SKILL_LIST as INS_SKILLS
+    from skills.groups.document import SKILL_LIST as DOC_SKILLS
+
+    group_map = {
+        "accounting": ACCT_SKILLS,
+        "salary": SAL_SKILLS,
+        "insurance": INS_SKILLS,
+        "document": DOC_SKILLS,
+    }
+
+    # Skill đã enable của user (từ skill tree trên Supabase)
+    user_tree = get_user_skill_tree(uname)
+    enabled_names = set()
+    for g in user_tree:
+        for s in g.get("skills", []):
+            enabled_names.add(s["name"])
+
+    # Khởi tạo desired state trong session_state (dựa trên Supabase)
+    desired_key = f"skill_desired_{uname}"
+    if desired_key not in st.session_state:
+        st.session_state[desired_key] = {sn: (sn in enabled_names) for gkey, skills in group_map.items() for s in skills for sn in [s["name"]]}
+
+    desired = st.session_state[desired_key]
+
+    st.markdown("---")
+    with st.expander(f"🎯 Phân bố skill cho {uname}", expanded=False):
+        st.caption("Bật/tắt skill cho phép user này dùng. Skill được enable sẽ hiện ở sidebar của user.")
+
+        any_changed = False
+        for gkey, ginfo in SKILL_GROUPS.items():
+            skills = group_map.get(gkey, [])
+            if not skills:
+                continue
+            with st.expander(f"📦 {ginfo['label']}", expanded=False):
+                # Nút chọn hết / bỏ chọn hết cho nhóm
+                all_enabled = all(desired.get(s["name"], False) for s in skills)
+                btn_label = "☐ Bỏ chọn hết" if all_enabled else "☑️ Chọn hết"
+                if st.button(btn_label, key=f"skill_sel_all_{uname}_{gkey}", width='stretch'):
+                    new_val = not all_enabled
+                    for s in skills:
+                        desired[s["name"]] = new_val
+                    st.rerun()
+
+                st.markdown("")
+                for s in skills:
+                    sn = s["name"]
+                    label = s.get("label", sn)
+                    cur_val = desired.get(sn, False)
+                    new_val = st.checkbox(label, value=cur_val, key=f"skill_cb_{uname}_{sn}")
+                    if new_val != cur_val:
+                        desired[sn] = new_val
+                        any_changed = True
+
+        st.markdown("")
+        c_save, c_info = st.columns([1, 3])
+        with c_save:
+            if st.button("💾 Lưu phân bố skill", key=f"save_skills_{uname}", type="primary", width='stretch'):
+                # Áp dụng toàn bộ thay đổi vào Supabase
+                for sn, want_on in desired.items():
+                    # Tìm nhóm của skill
+                    target_group = None
+                    for gkey, skills in group_map.items():
+                        if any(s["name"] == sn for s in skills):
+                            target_group = gkey
+                            break
+                    if want_on and sn not in enabled_names:
+                        add_skill_to_user_tree(uname, sn, folder=target_group or "Khác")
+                    elif (not want_on) and sn in enabled_names:
+                        remove_skill_from_user_tree(uname, sn)
+                # Refresh desired từ Supabase sau khi lưu
+                user_tree = get_user_skill_tree(uname)
+                enabled_names = set()
+                for g in user_tree:
+                    for s in g.get("skills", []):
+                        enabled_names.add(s["name"])
+                st.session_state[desired_key] = {sn: (sn in enabled_names) for gkey, skills in group_map.items() for s in skills for sn in [s["name"]]}
+                st.success("✅ Đã lưu phân bố skill.")
+                st.rerun()
+        with c_info:
+            st.caption("Có thay đổi sẽ hiện nút Lưu ngay bên trái." if any_changed else "Chưa có thay đổi nào.")
+
+
 def render_user_admin_page(ctx: UserContext):
     """Quản trị người dùng & phân quyền. Chỉ Admin được truy cập."""
     if not st.session_state.get("logged_in", False):
@@ -579,5 +672,7 @@ def render_user_admin_page(ctx: UserContext):
                         st.rerun()
                     else:
                         st.error(msg)
+
+        _render_skill_distribution(ctx, uname, urec)
 
         st.markdown('</div>', unsafe_allow_html=True)

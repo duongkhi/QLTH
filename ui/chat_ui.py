@@ -5,6 +5,7 @@ from config import UserContext
 from chat_agent import chat_with_ai
 from storage import write_system_log
 from ui.profile_ui import linkify_profile_names
+from chat.router import classify_intent, get_group_label
 
 
 def _build_status_text(used: bool, status: str | None, p_used: str | None) -> str | None:
@@ -141,6 +142,11 @@ def _render_chat_fragment(username: str, role: str, allowed_profiles: list, user
         st.markdown('</div>', unsafe_allow_html=True)
         return
 
+    # BƯỚC 1: Phân loại ý định, chọn nhóm chat
+    group_key = classify_intent(user_text)
+    group_label = get_group_label(group_key)
+    st.session_state["_last_chat_group"] = group_key
+
     # Nội dung hiển thị: gắn text với file thành một request
     display_content = user_text
     if file_bytes:
@@ -211,12 +217,16 @@ def _render_chat_fragment(username: str, role: str, allowed_profiles: list, user
             elif msg_status := _build_status_text(used, status, p_used):
                 st.caption(msg_status)
 
+            # Hiển thị nhóm chat đã chọn (cho người dùng biết)
+            st.caption(f"🤖 Nhóm xử lý: **{group_label}**")
+
     st.session_state[cache_key].append({
         "role": "assistant",
         "content": full_answer,
         "used_data": used,
         "profile_used": p_used,
         "tool_status": status,
+        "chat_group": group_key,
     })
     # Nếu AI tìm thấy hồ sơ/CV của một người, tự động chuyển cửa sổ bên phải sang trang cá nhân đó
     if p_used:
