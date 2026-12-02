@@ -1,6 +1,8 @@
 # Tab Tổng hợp lương tháng (trong trang Quản trị Lương)
 import streamlit as st
 import pandas as pd
+import io
+from openpyxl import load_workbook
 
 from tabs.salary.utils import (
     _load_salary_data, _save_salary_data, _get_latest_change, _find_users_by_name,
@@ -58,6 +60,7 @@ def render_overview(ctx):
                 "Hệ số lương": str(latest.get("he_so_luong", "") or "—"),
                 "Hệ số độc hại theo vị trí": str(latest.get("he_so_doc_hai_theo_vi_tri", "") or "—"),
                 "Hệ số phụ cấp LD": str(latest.get("pc_ld", "") or "—"),
+                "Lý do thay đổi": str(latest.get("ly_do_bien_dong", "") or ""),
                 "Lương thực nhận": tong_cong_num,
             })
 
@@ -78,225 +81,8 @@ def render_overview(ctx):
     st.markdown("---")
 
     # =========================================================
-    # NẠP BẢNG LƯƠNG THÁNG TỪ EXCEL
-    # =========================================================
-    st.markdown("### 📥 Nạp bảng lương tháng từ Excel")
-    st.caption("File Excel có cấu trúc giống bảng tháng 11 (cột: Họ và tên, Email, Hệ số lương, Tổng cộng, ...). Mỗi dòng sẽ được kiểm tra trước khi ghi, chỉ thêm biến động khi thông tin thực sự thay đổi so với tháng gần nhất.")
-
-    up_cols = st.columns([2, 1, 1])
-    with up_cols[0]:
-        up_file = st.file_uploader("Chọn file Excel (.xlsx, .xls)", type=["xlsx", "xls"], key="salary_month_upload")
-    with up_cols[1]:
-        up_thang = st.number_input("Tháng", min_value=1, max_value=12, value=10, key="salary_month_thang")
-    with up_cols[2]:
-        up_nam = st.number_input("Năm", min_value=2020, max_value=2030, value=2026, key="salary_month_nam")
-
-    if up_file:
-        try:
-            df_up = pd.read_excel(up_file)
-            st.info(f"Đã đọc file: {len(df_up)} dòng.")
-        except Exception as e:
-            st.error(f"❌ Không đọc được file Excel: {e}")
-            df_up = None
-
-        if df_up is not None and st.button("💾 Nạp dữ liệu vào bảng lương", key="btn_nap_luong_thang", type="primary", width='stretch'):
-            load_json_from_db.clear()
-            data = _load_salary_data()
-            if not isinstance(data, dict):
-                data = {}
-
-            tao_moi = 0
-            cap_nhat = 0
-            bo_qua_giong = 0
-            khong_tim_thay = []
-
-            for _, row in df_up.iterrows():
-                ten = str(row.get("Họ và tên", "")).strip()
-                email = str(row.get("Email", "")).strip()
-                he_so = str(row.get("Hệ số lương", "")).strip()
-                tong_cong = str(row.get("Tổng cộng", "")).strip()
-
-                if not ten and not email:
-                    continue
-
-                found_key = None
-                match_by_name = []
-                for k, v in data.items():
-                    hv = str(v.get("ho_va_ten", "")).strip()
-                    em = str(v.get("email", "")).strip()
-                    if ten and hv.lower() == ten.lower():
-                        match_by_name.append((k, v))
-
-                if len(match_by_name) == 1:
-                    found_key = match_by_name[0][0]
-                elif len(match_by_name) > 1:
-                    if email:
-                        for k, v in match_by_name:
-                            em = str(v.get("email", "")).strip()
-                            if em == email:
-                                found_key = k
-                                break
-                    if not found_key:
-                        khong_tim_thay.append(f"{ten} (trùng tên, cần email)")
-                        continue
-                elif len(match_by_name) == 0:
-                    if email:
-                        for k, v in data.items():
-                            em = str(v.get("email", "")).strip()
-                            if em == email:
-                                found_key = k
-                                break
-                    if not found_key:
-                        khong_tim_thay.append(ten or email)
-                        continue
-
-                entry = data[found_key]
-                lich_su = entry.get("lich_su_bien_dong_luong", [])
-                if not isinstance(lich_su, list):
-                    lich_su = []
-
-                thang_moi = int(up_thang)
-                nam_moi = int(up_nam)
-                key_moi = f"{nam_moi:04d}-{thang_moi:02d}"
-
-                truoc = None
-                sau = None
-                for o in lich_su:
-                    try:
-                        o_nam = int(o.get("nam", 0))
-                        o_thang = int(o.get("thang", 0))
-                        o_key = f"{o_nam:04d}-{o_thang:02d}"
-                    except Exception:
-                        continue
-                    if o_key < key_moi:
-                        if truoc is None or o_key > f"{int(truoc.get('nam',0)):04d}-{int(truoc.get('thang',0)):02d}":
-                            truoc = o
-                    elif o_key > key_moi:
-                        if sau is None or o_key < f"{int(sau.get('nam',0)):04d}-{int(sau.get('thang',0)):02d}":
-                            sau = o
-
-                try:
-                    he_so_moi = float(he_so) if he_so else 0
-                except Exception:
-                    he_so_moi = 0
-                try:
-                    tong_cong_moi = float(tong_cong) if tong_cong else 0
-                except Exception:
-                    tong_cong_moi = 0
-
-                can_ghi = True
-                ly_do_bien_dong = f"Cập nhật lương tháng {thang_moi}/{nam_moi}"
-                if sau is not None:
-                    he_so_sau = sau.get("he_so_luong", "")
-                    tong_cong_sau = sau.get("tong_cong", "")
-                    try:
-                        he_so_sau_n = float(he_so_sau) if he_so_sau not in (None, "") else 0
-                    except Exception:
-                        he_so_sau_n = 0
-                    try:
-                        tong_cong_sau_n = float(tong_cong_sau) if tong_cong_sau not in (None, "") else 0
-                    except Exception:
-                        tong_cong_sau_n = 0
-
-                    if he_so_moi == he_so_sau_n and tong_cong_moi == tong_cong_sau_n:
-                        can_ghi = False
-                        bo_qua_giong += 1
-                    else:
-                        parts = []
-                        if he_so_moi != he_so_sau_n:
-                            parts.append(f"Hệ số lương {he_so_sau_n} → {he_so_moi}")
-                        if tong_cong_moi != tong_cong_sau_n:
-                            parts.append(f"Tổng công {tong_cong_sau_n:,.0f} → {tong_cong_moi:,.0f} đ")
-                        if parts:
-                            ly_do_bien_dong = "; ".join(parts)
-                elif truoc is not None:
-                    he_so_truoc = truoc.get("he_so_luong", "")
-                    tong_cong_truoc = truoc.get("tong_cong", "")
-                    try:
-                        he_so_truoc_n = float(he_so_truoc) if he_so_truoc not in (None, "") else 0
-                    except Exception:
-                        he_so_truoc_n = 0
-                    try:
-                        tong_cong_truoc_n = float(tong_cong_truoc) if tong_cong_truoc not in (None, "") else 0
-                    except Exception:
-                        tong_cong_truoc_n = 0
-
-                    if he_so_moi == he_so_truoc_n and tong_cong_moi == tong_cong_truoc_n:
-                        can_ghi = False
-                        bo_qua_giong += 1
-
-                if not can_ghi:
-                    continue
-
-                da_co = False
-                for i, o in enumerate(lich_su):
-                    try:
-                        o_nam = int(o.get("nam", 0))
-                        o_thang = int(o.get("thang", 0))
-                    except Exception:
-                        continue
-                    if o_nam == nam_moi and o_thang == thang_moi:
-                        lich_su[i] = {
-                            "nam": str(nam_moi),
-                            "thang": str(thang_moi),
-                            "ngay_hieu_luc": f"01/{thang_moi:02d}/{nam_moi}",
-                            "quyet_dinh_so": "",
-                            "bac_luong": "",
-                            "he_so_luong": str(he_so_moi),
-                            "luong_co_ban": "",
-                            "pc_ld": "",
-                            "tien_luong": "",
-                            "phu_cap": "",
-                            "tong_cong": str(tong_cong_moi),
-                            "ghi_chu": f"Nạp từ Excel tháng {thang_moi}/{nam_moi}",
-                            "ly_do_bien_dong": ly_do_bien_dong,
-                        }
-                        da_co = True
-                        break
-
-                if not da_co:
-                    lich_su.append({
-                        "nam": str(nam_moi),
-                        "thang": str(thang_moi),
-                        "ngay_hieu_luc": f"01/{thang_moi:02d}/{nam_moi}",
-                        "quyet_dinh_so": "",
-                        "bac_luong": "",
-                        "he_so_luong": str(he_so_moi),
-                        "luong_co_ban": "",
-                        "pc_ld": "",
-                        "tien_luong": "",
-                        "phu_cap": "",
-                        "tong_cong": str(tong_cong_moi),
-                        "ghi_chu": f"Nạp từ Excel tháng {thang_moi}/{nam_moi}",
-                        "ly_do_bien_dong": ly_do_bien_dong,
-                    })
-
-                entry["lich_su_bien_dong_luong"] = lich_su
-                entry["cap_nhat_luc"] = datetime.now().strftime("%d/%m/%Y %H:%M:%S")
-
-                dv = str(row.get("Đơn vị", "")).strip()
-                if dv:
-                    entry["don_vi_cong_tac_phong"] = dv
-
-                if da_co:
-                    cap_nhat += 1
-                else:
-                    tao_moi += 1
-
-            if _save_salary_data(data):
-                load_json_from_db.clear()
-                msg = f"✅ Hoàn tất nạp bảng lương tháng {thang_moi}/{nam_moi}: tạo mới {tao_moi}, cập nhật {cap_nhat}, bỏ qua (giống tháng sau) {bo_qua_giong}."
-                st.success(msg)
-                if khong_tim_thay:
-                    st.warning(f"⚠️ Không tìm thấy hồ sơ lương cho: {', '.join(khong_tim_thay[:10])}{'...' if len(khong_tim_thay) > 10 else ''}")
-                st.rerun()
-            else:
-                st.error("❌ Không lưu được dữ liệu vào Supabase.")
-
-    st.markdown("---")
-
-    # =========================================================
     # TẠO HỒ SƠ LƯƠNG MỚI
+    # =========================================================
     # =========================================================
     st.markdown("### ➕ Tạo hồ sơ lương mới")
     st.caption("Bắt buộc chọn username (từ danh sách user), điền fullname và email. Biến động để rỗng.")
@@ -544,7 +330,7 @@ def render_overview(ctx):
             lich_su_sorted = sorted(
                 lich_su,
                 key=lambda b: (int(b.get("nam") or 0), int(b.get("thang") or 0)),
-                reverse=True,
+                reverse=False,
             )
             for idx, item in enumerate(lich_su_sorted):
                 if not isinstance(item, dict):
@@ -714,12 +500,49 @@ def render_overview(ctx):
                 key_prefix=f"salary_th_new_upload_{view_uid}",
                 stage_key=f"salary_th_new_upload_stage_{view_uid}",
             )
-            if extracted_new:
-                for k, v in extracted_new.items():
-                    if k in ("mat_khau_moi",):
-                        continue
-                    if v not in (None, "", [], {}) and not new_fields.get(k):
-                        new_fields[k] = str(v)
+
+            # Nếu Gemini vừa trích xuất xong -> luu tam de hien thi xac nhận trước khi dien form
+            pending_key = f"salary_th_new_pending_{view_uid}"
+            if extracted_new and pending_key not in st.session_state:
+                st.session_state[pending_key] = extracted_new
+
+            if st.session_state.get(pending_key):
+                extracted_preview = st.session_state[pending_key]
+                st.info("📄 Gemini đã trích xuất nội dung từ minh chứng. Vui lòng kiểm tra trước khi áp dụng vào biểu mẫu.")
+                with st.expander("🔍 Xem dữ liệu trích xuất từ minh chứng", expanded=True):
+                    st.json(extracted_preview)
+                c_app, c_skip = st.columns(2)
+                with c_app:
+                    if st.button("✅ Áp dụng vào biểu mẫu", key=f"salary_th_new_apply_{view_uid}", type="primary", width='stretch'):
+                        st.session_state[f"salary_th_new_applied_{view_uid}"] = extracted_preview
+                        st.session_state.pop(pending_key, None)
+                        st.rerun()
+                with c_skip:
+                    if st.button("❌ Bỏ qua", key=f"salary_th_new_skip_{view_uid}", type="secondary", width='stretch'):
+                        st.session_state.pop(pending_key, None)
+                        st.rerun()
+
+            # Dien gia tri da ap dung vao form (neu co). Chi hien thi o nao co gia tri tu Gemini.
+            applied = st.session_state.get(f"salary_th_new_applied_{view_uid}", {}) or {}
+            visible_fields = []
+            if applied:
+                # Chi hien thi cac o co gia tri duoc trich xuat
+                for k, label, col in field_defs:
+                    if k in applied and str(applied.get(k, "") or "").strip() != "":
+                        visible_fields.append((k, label, col))
+                with st.expander("🔧 Nhập thêm trường khác (nếu cần)", expanded=False):
+                    for k, label, col in field_defs:
+                        if k not in applied or str(applied.get(k, "") or "").strip() == "":
+                            with col:
+                                new_fields[k] = st.text_input(label, key=f"salary_th_new_field_{view_uid}_{k}")
+            else:
+                # Chua ap dung gi -> hien toan bo form de nhap tay
+                visible_fields = list(field_defs)
+
+            for k, label, col in visible_fields:
+                with col:
+                    default_val = applied.get(k, "") if k in applied else ""
+                    new_fields[k] = st.text_input(label, value=str(default_val or ""), key=f"salary_th_new_field_{view_uid}_{k}")
 
             submitted_new = st.form_submit_button("💾 Lưu biến động mới", type="primary", width='stretch')
             if submitted_new:
@@ -749,6 +572,8 @@ def render_overview(ctx):
                         st.session_state.pop(f"salary_th_new_upload_{view_uid}_bytes", None)
                         st.session_state.pop(f"salary_th_new_upload_{view_uid}_name", None)
                         st.session_state.pop(f"salary_th_new_upload_{view_uid}_extracted", None)
+                        st.session_state.pop(pending_key, None)
+                        st.session_state.pop(f"salary_th_new_applied_{view_uid}", None)
                         st.rerun()
                     else:
                         st.error("❌ Không lưu được dữ liệu.")
@@ -756,3 +581,887 @@ def render_overview(ctx):
         st.warning(f"⚠️ Không tìm thấy cán bộ có họ tên: {search_q}")
     elif not search_q:
         st.info("💡 Nhập họ tên cán bộ vào ô tìm kiếm ở trên để bắt đầu quản lý lương.")
+
+    # =========================================================
+    # CÁC HÀM HỖ TRỢ ĐỌC EXCEL (dùng cho cả tạo bảng mới và nạp Excel)
+    # =========================================================
+    def _sheet_duoc_chon_new(ten_sheet: str) -> bool:
+        """Chỉ chọn sheet có tên chứa: luong bc-kb, khac, vlqt, thuong xuyen."""
+        t = (ten_sheet or "").strip().lower()
+        if not t:
+            return False
+        return ("luong bc-kb" in t) or ("khac" in t) or ("vlqt" in t) or ("thuong xuyen" in t) or ("thường xuyên" in t)
+
+    def _lay_ngay_thang_tu_dong_ky_new(ws) -> tuple:
+        """Trích xuất ngày tháng từ dòng ký ở dưới sheet."""
+        import re as _re
+        for row in ws.iter_rows():
+            for cell in row:
+                if cell.value is None:
+                    continue
+                s = str(cell.value)
+                m = _re.search(r"ngày\s*(\d{1,2})\s*tháng\s*(\d{1,2})\s*năm\s*(\d{4})", s, _re.IGNORECASE)
+                if m:
+                    try:
+                        return int(m.group(2)), int(m.group(3))
+                    except Exception:
+                        continue
+        return None, None
+
+    def _tim_key_boi_ten_email_new(data: dict, ten: str, email: str):
+        """Trả về key tìm được hoặc None. Tìm theo tên, trùng tên thì so email."""
+        if not ten and not email:
+            return None
+        match_by_name = []
+        for k, v in data.items():
+            hv = str(v.get("ho_va_ten", "")).strip()
+            em = str(v.get("email", "")).strip()
+            if ten and hv.lower() == ten.lower():
+                match_by_name.append((k, v))
+        if len(match_by_name) == 1:
+            return match_by_name[0][0]
+        if len(match_by_name) > 1 and email:
+            for k, v in match_by_name:
+                if str(v.get("email", "")).strip() == email:
+                    return k
+        if len(match_by_name) == 0 and email:
+            for k, v in data.items():
+                if str(v.get("email", "")).strip() == email:
+                    return k
+        return None
+
+    def _bien_dong_gan_nhat_new(lich_su, key_moi: str):
+        """Lấy biến động gần nhất <= key_moi (YYYY-MM). Trả về dict hoặc None."""
+        truoc = None
+        for o in lich_su:
+            try:
+                o_key = f"{int(o.get('nam', 0)):04d}-{int(o.get('thang', 0)):02d}"
+            except Exception:
+                continue
+            if o_key <= key_moi:
+                if truoc is None or o_key > f"{int(truoc.get('nam', 0)):04d}-{int(truoc.get('thang', 0)):02d}":
+                    truoc = o
+        return truoc
+
+    def _co_gia_tri_new(v) -> bool:
+        if v is None:
+            return False
+        s = str(v).strip()
+        if s == "" or s == "-" or s.lower() == "nan":
+            return False
+        if s.startswith("="):
+            return False
+        return True
+
+    def _chuoi_gia_tri_new(v) -> str:
+        if not _co_gia_tri_new(v):
+            return ""
+        return str(v).strip()
+
+    def _chuoi_so_new(v) -> float | None:
+        if v is None:
+            return None
+        s = str(v).strip()
+        if s == "" or s == "-" or s.lower() == "nan":
+            return None
+        try:
+            return float(s)
+        except Exception:
+            return None
+
+    TRUONG_THUONG_MOI = [
+        ("he_so_luong", "Hệ số lương"),
+        ("tien_luong", "Tiền lương"),
+        ("phu_cap", "Phụ cấp"),
+        ("pc_ld", "Hệ số phụ cấp LD"),
+        ("he_so_doc_hai", "Hệ số độc hại"),
+    ]
+    TRUONG_DAC_BIET_MOI = [
+        ("truy_lĩnh", "Truy lĩnh"),
+        ("truy_thu", "Truy thu"),
+    ]
+
+    def _map_ten_sheet_sang_ten_cot_new(ten_sheet: str):
+        t = (ten_sheet or "").strip().lower()
+        mapping = {}
+        if "luong bc-kb" in t:
+            mapping = {"hệ số lương": "he_so_luong", "tiền lương": "tien_luong", "phụ cấp": "phu_cap", "hệ số phụ cấp ld": "pc_ld", "hệ số độc hại": "he_so_doc_hai", "truy lĩnh": "truy_lĩnh", "truy thu": "truy_thu"}
+        elif "khac" in t:
+            mapping = {"hệ số": "he_so_luong", "tiền lương": "tien_luong", "phụ cấp": "phu_cap", "hệ số phụ cấp ld": "pc_ld", "hệ số độc hại": "he_so_doc_hai", "truy lĩnh": "truy_lĩnh", "truy thu": "truy_thu"}
+        elif "vlqt" in t:
+            mapping = {"hệ số": "he_so_luong", "tiền lương": "tien_luong", "phụ cấp": "phu_cap", "hệ số phụ cấp ld": "pc_ld", "hệ số độc hại": "he_so_doc_hai", "truy lĩnh": "truy_lĩnh", "truy thu": "truy_thu"}
+        elif "thuong xuyen" in t or "thường xuyên" in t:
+            mapping = {"hệ số lương": "he_so_luong", "tiền lương": "tien_luong", "phụ cấp": "phu_cap", "hệ số phụ cấp ld": "pc_ld", "hệ số độc hại": "he_so_doc_hai", "truy lĩnh": "truy_lĩnh", "truy thu": "truy_thu"}
+        return mapping
+
+    # =========================================================
+    # TẠO BẢNG LƯƠNG THÁNG MỚI (TỪ THÁNG TRƯỚC)
+    # =========================================================
+    st.markdown("### 📅 Tạo bảng lương tháng mới (từ tháng trước)")
+    st.caption("Tải file bảng lương tháng trước, hệ thống sẽ so sánh với dữ liệu lương đang lưu trên Supabase và tạo bảng tháng mới. Những ô có thay đổi sẽ được in đậm màu đỏ khi tải về.")
+
+    up_cols2 = st.columns([2, 1, 1])
+    with up_cols2[0]:
+        up_file_new = st.file_uploader("Tải file bảng lương tháng trước (.xlsx, .xls)", type=["xlsx", "xls"], key="salary_new_upload_prev")
+    with up_cols2[1]:
+        new_thang = st.selectbox("Tháng mới", options=list(range(1, 13)), index=datetime.now().month - 1, key="salary_new_thang")
+    with up_cols2[2]:
+        new_nam = st.selectbox("Năm mới", options=[datetime.now().year, datetime.now().year + 1], index=0, key="salary_new_nam")
+
+    if up_file_new is not None:
+        try:
+            wb_new = load_workbook(io.BytesIO(up_file_new.getvalue()), data_only=False)
+            sheet_names_new = [s for s in wb_new.sheetnames if _sheet_duoc_chon_new(s)]
+            st.info(f"File có {len(wb_new.sheetnames)} sheet, trong đó {len(sheet_names_new)} sheet được chọn để so sánh (luong BC-KB / Khac / VLQT / Thường xuyên).")
+        except Exception as e:
+            st.error(f"❌ Không đọc được file Excel: {e}")
+            wb_new = None
+            sheet_names_new = []
+
+        if wb_new and sheet_names_new and st.button("🔍 So sánh & tạo bảng mới", key="btn_new_so_sanh", type="primary", width='stretch'):
+            load_json_from_db.clear()
+            data = _load_salary_data()
+            if not isinstance(data, dict):
+                data = {}
+
+            target_key = (int(new_nam), int(new_thang))
+            latest_map = {}
+            for key, rec in data.items():
+                if not isinstance(rec, dict):
+                    continue
+                lich_su = rec.get("lich_su_bien_dong_luong", [])
+                if not isinstance(lich_su, list) or not lich_su:
+                    continue
+                lich_su_sorted = sorted(lich_su, key=lambda b: (int(b.get("nam") or 0), int(b.get("thang") or 0)))
+                latest = None
+                for item in lich_su_sorted:
+                    try:
+                        item_key = (int(item.get("nam", 0) or 0), int(item.get("thang", 0) or 0))
+                    except Exception:
+                        continue
+                    if item_key < target_key:
+                        latest = item
+                    else:
+                        break
+                if latest is not None:
+                    latest_map[key] = {
+                        "ho_va_ten": rec.get("ho_va_ten", key),
+                        "email": rec.get("email", ""),
+                        "he_so_luong": latest.get("he_so_luong", ""),
+                        "tien_luong": latest.get("tien_luong", ""),
+                        "phu_cap": latest.get("phu_cap", ""),
+                        "pc_ld": latest.get("pc_ld", ""),
+                        "tong_cong": latest.get("tong_cong", ""),
+                        "luong_co_ban": latest.get("luong_co_ban", ""),
+                        "bac_luong": latest.get("bac_luong", ""),
+                        "ngay_hieu_luc": latest.get("ngay_hieu_luc", ""),
+                        "quyet_dinh_so": latest.get("quyet_dinh_so", ""),
+                    }
+
+            thay_doi_new = []
+            khong_tim_thay_new = []
+
+            for s in sheet_names_new:
+                try:
+                    ws = wb_new[s]
+                except Exception:
+                    continue
+
+                # Tìm ngày tháng từ dòng ký dưới sheet
+                ng_thang, ng_nam = _lay_ngay_thang_tu_dong_ky_new(ws)
+                if ng_thang and ng_nam:
+                    thang_dung = ng_thang
+                    nam_dung = ng_nam
+                else:
+                    thang_dung = int(new_thang)
+                    nam_dung = int(new_nam)
+
+                cot_map = _map_ten_sheet_sang_ten_cot_new(s)
+
+                # Tìm hàng header (chứa 'Họ và tên')
+                header_row = None
+                for idx in range(1, min(8, ws.max_row + 1)):
+                    row_vals = []
+                    for cell in ws[idx]:
+                        row_vals.append(str(cell.value).strip().lower() if cell.value else "")
+                    if any("họ và tên" in c or "họ tên" in c for c in row_vals):
+                        header_row = idx
+                        break
+
+                # Ánh xạ tên cột -> chỉ số cột (1-based)
+                col_index = {}
+                if header_row is not None:
+                    for j, cell in enumerate(ws[header_row], start=1):
+                        if cell.value:
+                            cc = str(cell.value).strip().lower()
+                            col_index[cc] = j
+
+                def lay_gia_tri_new(ten_cot: str, r: int) -> str:
+                    target = ten_cot.strip().lower()
+                    for cc, j in col_index.items():
+                        if target in cc or cc in target:
+                            try:
+                                cell = ws.cell(row=r, column=j)
+                                return _chuoi_gia_tri_new(cell.value)
+                            except Exception:
+                                return ""
+                    return ""
+
+                # Duyệt các dòng dữ liệu (bỏ qua header)
+                start_row = (header_row + 1) if header_row is not None else 1
+                for r in range(start_row, ws.max_row + 1):
+                    ten = lay_gia_tri_new("họ và tên", r) or lay_gia_tri_new("họ tên", r)
+                    email = lay_gia_tri_new("email", r)
+
+                    if not ten and not email:
+                        continue
+
+                    # Nếu gặp hàng Tổng cộng -> dừng duyệt
+                    if "TỔNG CỘNG" in ten.upper():
+                        break
+
+                    found_key = _tim_key_boi_ten_email_new(data, ten, email)
+                    if not found_key:
+                        khong_tim_thay_new.append(f"{ten or email} (sheet {s})")
+                        continue
+
+                    entry = latest_map.get(found_key)
+                    if entry is None:
+                        khong_tim_thay_new.append(f"{ten} (chưa có biến động lương)")
+                        continue
+
+                    # Đọc tất cả trường cần so sánh
+                    gia_tri_moi = {}
+                    for truong, ten_cot in TRUONG_THUONG_MOI + TRUONG_DAC_BIET_MOI:
+                        val = lay_gia_tri_new(ten_cot, r)
+                        if val:
+                            gia_tri_moi[truong] = val
+
+                    row_changes = []
+                    for db_name in TRUONG_THUONG_MOI + TRUONG_DAC_BIET_MOI:
+                        field_name = db_name[0]
+                        val_excel = gia_tri_moi.get(field_name, "")
+                        val_db = str(entry.get(field_name, "") or "").strip()
+                        if str(val_excel).strip() != val_db:
+                            # Tìm tên cột Excel tương ứng
+                            excel_col_name = ""
+                            for ec, dn in cot_map.items():
+                                if dn == field_name:
+                                    excel_col_name = ec
+                                    break
+                            row_changes.append({
+                                "truong": field_name,
+                                "ten_cot": excel_col_name or field_name,
+                                "gia_tri_cu": str(val_excel).strip(),
+                                "gia_tri_moi": val_db,
+                            })
+
+                    if row_changes:
+                        thay_doi_new.append({
+                            "key": found_key,
+                            "hoten": ten,
+                            "email": email,
+                            "changes": row_changes,
+                        })
+
+            st.session_state["salary_new_thay_doi"] = thay_doi_new
+            st.session_state["salary_new_khong_tim_thay"] = khong_tim_thay_new
+            st.session_state["salary_new_file_bytes"] = up_file_new.getvalue()
+            st.session_state["salary_new_file_name"] = up_file_new.name
+
+    thay_doi_new = st.session_state.get("salary_new_thay_doi", [])
+    khong_tim_thay_new = st.session_state.get("salary_new_khong_tim_thay", [])
+
+    if thay_doi_new or khong_tim_thay_new:
+        st.markdown("#### 📋 Tổng hợp thay đổi (chỉ hiển thị dòng có thay đổi)")
+        c1, c2 = st.columns(2)
+        c1.metric("Có thay đổi", len(thay_doi_new))
+        c2.metric("Không tìm thấy", len(khong_tim_thay_new))
+
+        if thay_doi_new:
+            rows_new = []
+            for i, t in enumerate(thay_doi_new):
+                for ch in t["changes"]:
+                    rows_new.append({
+                        "STT": i + 1,
+                        "Họ tên": t["hoten"],
+                        "Email": t["email"],
+                        "Trường": ch["ten_cot"],
+                        "Giá trị cũ": ch["gia_tri_cu"],
+                        "Giá trị mới": ch["gia_tri_moi"],
+                    })
+            df_new = pd.DataFrame(rows_new)
+            st.dataframe(df_new, width='stretch', hide_index=True)
+
+        if khong_tim_thay_new:
+            st.warning(f"⚠️ Không tìm thấy hồ sơ lương cho: {', '.join(khong_tim_thay_new[:10])}{'...' if len(khong_tim_thay_new) > 10 else ''}")
+
+        if thay_doi_new:
+            if st.button("⬇️ Tải file Excel mới (ô thay đổi màu đỏ)", key="btn_new_tai_file", type="primary", width='stretch'):
+                import openpyxl
+                from openpyxl.styles import Font
+                from io import BytesIO
+
+                file_bytes = st.session_state.get("salary_new_file_bytes")
+                file_name = st.session_state.get("salary_new_file_name", "bang_luong.xlsx")
+
+                wb = openpyxl.load_workbook(io.BytesIO(file_bytes))
+                red_font = Font(color="FF0000", bold=True)
+
+                ws = None
+                for sheet_name in wb.sheetnames:
+                    s = wb[sheet_name]
+                    for r in range(1, min(20, s.max_row) + 1):
+                        for c in range(1, min(10, s.max_column) + 1):
+                            cell = s.cell(row=r, column=c)
+                            if cell.value and "Họ và tên" in str(cell.value):
+                                ws = s
+                                break
+                        if ws:
+                            break
+                    if ws:
+                        break
+
+                if ws:
+                    header_row = None
+                    for r in range(1, min(20, ws.max_row) + 1):
+                        for c in range(1, min(10, ws.max_column) + 1):
+                            cell = ws.cell(row=r, column=c)
+                            if cell.value and "Họ và tên" in str(cell.value):
+                                header_row = r
+                                break
+                        if header_row:
+                            break
+
+                    if header_row:
+                        col_index = {}
+                        for c in range(1, ws.max_column + 1):
+                            val = ws.cell(row=header_row, column=c).value
+                            if val:
+                                col_index[str(val).strip().lower()] = c
+
+                        for t in thay_doi_new:
+                            ten = t["hoten"]
+                            email = t["email"]
+                            target_row = None
+                            for r in range(header_row + 1, ws.max_row + 1):
+                                if "họ và tên" not in col_index:
+                                    continue
+                                cell_ten = ws.cell(row=r, column=col_index["họ và tên"])
+                                val_ten = str(cell_ten.value or "").strip()
+                                if val_ten.lower() == ten.lower():
+                                    if email and "email" in col_index:
+                                        cell_email = ws.cell(row=r, column=col_index["email"])
+                                        if str(cell_email.value or "").strip().lower() == email.lower():
+                                            target_row = r
+                                            break
+                                    else:
+                                        target_row = r
+                                        break
+
+                            if target_row:
+                                for ch in t["changes"]:
+                                    excel_col = ch["ten_cot"]
+                                    col_idx = col_index.get(excel_col.strip().lower())
+                                    if col_idx:
+                                        cell = ws.cell(row=target_row, column=col_idx)
+                                        cell.value = ch["gia_tri_moi"]
+                                        cell.font = red_font
+
+                bio = BytesIO()
+                wb.save(bio)
+                bio.seek(0)
+
+                st.download_button(
+                    label="⬇️ Tải file Excel bảng lương tháng mới",
+                    data=bio.getvalue(),
+                    file_name=f"bang_luong_{new_thang:02d}_{new_nam}.xlsx",
+                    mime="application/vnd.openxmlformats-officedocument.spreadsheetml",
+                    key="btn_new_download",
+                )
+
+    st.markdown("---")
+
+    # =========================================================
+    # NẠP BẢNG LƯƠNG THÁNG TỪ EXCEL (đặt cuối vì ít dùng)
+    # =========================================================
+    st.markdown("---")
+    st.markdown("### 📥 Nạp bảng lương tháng từ Excel")
+    st.caption("Chỉ nạp các sheet: 'luong BC-KB', 'Khac', 'VLQT', 'Thường xuyên'. Bỏ qua M20, truy lĩnh, truy thu. Chỉ so sánh các cell có giá trị thực (không so cột công thức như Tổng cộng). Ngày tháng lấy từ dòng ký dưới sheet. Tổng hợp thay đổi trước khi lưu.")
+
+    up_cols = st.columns([2, 1, 1])
+    with up_cols[0]:
+        up_file = st.file_uploader("Chọn file Excel (.xlsx, .xls)", type=["xlsx", "xls"], key="salary_month_upload")
+    with up_cols[1]:
+        up_thang = st.selectbox("Tháng", options=list(range(1, 13)), index=datetime.now().month - 1, key="salary_month_thang")
+    with up_cols[2]:
+        up_nam = st.selectbox("Năm", options=[datetime.now().year, datetime.now().year + 1], index=0, key="salary_month_nam")
+
+    # Session state giữ kết quả kiểm tra trước khi lưu
+    if "salary_nap_thay_doi" not in st.session_state:
+        st.session_state["salary_nap_thay_doi"] = []
+    if "salary_nap_khong_tim_thay" not in st.session_state:
+        st.session_state["salary_nap_khong_tim_thay"] = []
+
+    def _sheet_duoc_chon(ten_sheet: str) -> bool:
+        """Chỉ chọn sheet có tên chứa: luong bc-kb, khac, vlqt, thuong xuyen."""
+        t = (ten_sheet or "").strip().lower()
+        if not t:
+            return False
+        if ("luong bc-kb" in t) or ("khac" in t) or ("vlqt" in t) or ("thuong xuyen" in t) or ("thường xuyên" in t):
+            return True
+        return False
+
+    def _lay_ngay_thang_tu_dong_ky(ws) -> tuple:
+        """
+        Trích xuất ngày tháng từ dòng ký ở dưới sheet (ví dụ: 'Hà Nội, ngày 15 tháng 01 năm 2026').
+        Trả về (thang, nam) hoặc (None, None) nếu không tìm được.
+        """
+        import re as _re
+        for row in ws.iter_rows():
+            for cell in row:
+                if cell.value is None:
+                    continue
+                s = str(cell.value)
+                m = _re.search(r"ngày\s*(\d{1,2})\s*tháng\s*(\d{1,2})\s*năm\s*(\d{4})", s, _re.IGNORECASE)
+                if m:
+                    try:
+                        return int(m.group(2)), int(m.group(3))
+                    except Exception:
+                        continue
+        return None, None
+
+    def _tim_key_boi_ten_email(data: dict, ten: str, email: str):
+        """Trả về key tìm được hoặc None. Tìm theo tên, trùng tên thì so email."""
+        if not ten and not email:
+            return None
+        match_by_name = []
+        for k, v in data.items():
+            hv = str(v.get("ho_va_ten", "")).strip()
+            em = str(v.get("email", "")).strip()
+            if ten and hv.lower() == ten.lower():
+                match_by_name.append((k, v))
+        if len(match_by_name) == 1:
+            return match_by_name[0][0]
+        if len(match_by_name) > 1 and email:
+            for k, v in match_by_name:
+                if str(v.get("email", "")).strip() == email:
+                    return k
+        if len(match_by_name) == 0 and email:
+            for k, v in data.items():
+                if str(v.get("email", "")).strip() == email:
+                    return k
+        return None
+
+    def _bien_dong_gan_nhat(lich_su, key_moi: str):
+        """Lấy biến động gần nhất <= key_moi (YYYY-MM). Trả về dict hoặc None."""
+        truoc = None
+        for o in lich_su:
+            try:
+                o_key = f"{int(o.get('nam', 0)):04d}-{int(o.get('thang', 0)):02d}"
+            except Exception:
+                continue
+            if o_key <= key_moi:
+                if truoc is None or o_key > f"{int(truoc.get('nam', 0)):04d}-{int(truoc.get('thang', 0)):02d}":
+                    truoc = o
+        return truoc
+
+    def _co_gia_tri(v) -> bool:
+        """Kiểm tra cell có giá trị thực (không rỗng, không '-', không công thức)."""
+        if v is None:
+            return False
+        s = str(v).strip()
+        if s == "" or s == "-" or s.lower() == "nan":
+            return False
+        if s.startswith("="):
+            return False
+        return True
+
+    def _chuoi_gia_tri(v) -> str:
+        """Chuẩn hóa giá trị cell: trống/- -> '', công thức -> '', giá trị thực -> chuỗi."""
+        if not _co_gia_tri(v):
+            return ""
+        return str(v).strip()
+
+    def _chuoi_so(v) -> float | None:
+        """Chuyen gia tri ve float neu la so hop le (de '3' va '3.0' duoc coi nhu bang), tra ve None neu khong phai so."""
+        if v is None:
+            return None
+        s = str(v).strip()
+        if s == "" or s == "-" or s.lower() == "nan":
+            return None
+        try:
+            return float(s)
+        except Exception:
+            return None
+
+    # Các trường thường so sánh và lưu (không phải công thức)
+    TRUONG_THUONG = [
+        ("he_so_luong", "Hệ số lương"),
+        ("tien_luong", "Tiền lương"),
+        ("phu_cap", "Phụ cấp"),
+        ("pc_ld", "Hệ số phụ cấp LD"),
+        ("he_so_doc_hai", "Hệ số độc hại"),
+    ]
+    # Các trường đặc biệt: nếu mới có giá trị thì coi là biến động; nếu mới rỗng thì không so
+    TRUONG_DAC_BIET = [
+        ("truy_lĩnh", "Truy lĩnh"),
+        ("truy_thu", "Truy thu"),
+    ]
+
+    def _map_ten_sheet_sang_ten_cot(ten_sheet: str):
+        """Trả về dict {ten_cot_trong_excel: ten_truong_trong_lich_su} tùy theo loại sheet."""
+        t = (ten_sheet or "").strip().lower()
+        mapping = {}
+        if "luong bc-kb" in t:
+            mapping = {
+                "hệ số lương": "he_so_luong",
+                "tiền lương": "tien_luong",
+                "phụ cấp": "phu_cap",
+                "hệ số phụ cấp ld": "pc_ld",
+                "hệ số độc hại": "he_so_doc_hai",
+                "truy lĩnh": "truy_lĩnh",
+                "truy thu": "truy_thu",
+            }
+        elif "khac" in t:
+            mapping = {
+                "hệ số": "he_so_luong",
+                "tiền lương": "tien_luong",
+                "phụ cấp": "phu_cap",
+                "hệ số phụ cấp ld": "pc_ld",
+                "hệ số độc hại": "he_so_doc_hai",
+                "truy lĩnh": "truy_lĩnh",
+                "truy thu": "truy_thu",
+            }
+        elif "vlqt" in t:
+            mapping = {
+                "hệ số": "he_so_luong",
+                "tiền lương": "tien_luong",
+                "phụ cấp": "phu_cap",
+                "hệ số phụ cấp ld": "pc_ld",
+                "hệ số độc hại": "he_so_doc_hai",
+                "truy lĩnh": "truy_lĩnh",
+                "truy thu": "truy_thu",
+            }
+        elif "thuong xuyen" in t or "thường xuyên" in t:
+            mapping = {
+                "hệ số lương": "he_so_luong",
+                "tiền lương": "tien_luong",
+                "phụ cấp": "phu_cap",
+                "hệ số phụ cấp ld": "pc_ld",
+                "hệ số độc hại": "he_so_doc_hai",
+                "truy lĩnh": "truy_lĩnh",
+                "truy thu": "truy_thu",
+            }
+        return mapping
+
+    if up_file:
+        try:
+            wb = load_workbook(io.BytesIO(up_file.getvalue()), data_only=False)
+            sheet_names = [s for s in wb.sheetnames if _sheet_duoc_chon(s)]
+            st.info(f"File có {len(wb.sheetnames)} sheet, trong đó {len(sheet_names)} sheet được chọn để nạp (luong BC-KB / Khac / VLQT / Thường xuyên).")
+        except Exception as e:
+            st.error(f"❌ Không đọc được file Excel: {e}")
+            wb = None
+            sheet_names = []
+
+        if wb and sheet_names and st.button("🔍 Kiểm tra trước khi nạp", key="btn_kiem_tra_nap_luong", type="primary", width='stretch'):
+            load_json_from_db.clear()
+            data = _load_salary_data()
+            if not isinstance(data, dict):
+                data = {}
+
+            thang_form = int(up_thang)
+            nam_form = int(up_nam)
+
+            thay_doi = []
+            khong_tim_thay = []
+            tong_dong = 0
+            for s in sheet_names:
+                try:
+                    tong_dong += len(wb[s].iter_rows(min_row=1))
+                except Exception:
+                    continue
+
+            prog = st.progress(0, text="Đang kiểm tra dữ liệu...")
+            dem = 0
+
+            for s in sheet_names:
+                try:
+                    ws = wb[s]
+                except Exception:
+                    continue
+
+                # Tìm ngày tháng từ dòng ký dưới sheet
+                ng_thang, ng_nam = _lay_ngay_thang_tu_dong_ky_new(ws)
+                if ng_thang and ng_nam:
+                    thang_dung = ng_thang
+                    nam_dung = ng_nam
+                else:
+                    thang_dung = thang_form
+                    nam_dung = nam_form
+
+                key_moi = f"{nam_dung:04d}-{thang_dung:02d}"
+                cot_map = _map_ten_sheet_sang_ten_cot_new(s)
+
+                # Tìm hàng header (chứa 'Họ và tên')
+                header_row = None
+                for idx in range(1, min(8, ws.max_row + 1)):
+                    row_vals = []
+                    for cell in ws[idx]:
+                        row_vals.append(str(cell.value).strip().lower() if cell.value else "")
+                    if any("họ và tên" in c or "họ tên" in c for c in row_vals):
+                        header_row = idx
+                        break
+
+                # Ánh xạ tên cột -> chỉ số cột (1-based)
+                col_index = {}
+                if header_row is not None:
+                    for j, cell in enumerate(ws[header_row], start=1):
+                        if cell.value:
+                            cc = str(cell.value).strip().lower()
+                            col_index[cc] = j
+
+                def lay_gia_tri(ten_cot: str, r: int) -> str:
+                    target = ten_cot.strip().lower()
+                    for cc, j in col_index.items():
+                        if target in cc or cc in target:
+                            try:
+                                cell = ws.cell(row=r, column=j)
+                                return _chuoi_gia_tri_new(cell.value)
+                            except Exception:
+                                return ""
+                    return ""
+
+                # Duyệt các dòng dữ liệu (bỏ qua header)
+                start_row = (header_row + 1) if header_row is not None else 1
+                for r in range(start_row, ws.max_row + 1):
+                    dem += 1
+                    prog.progress(min(dem / max(tong_dong, 1), 1.0), text=f"Đang kiểm tra sheet '{s}'... ({dem}/{tong_dong})")
+
+                    ten = lay_gia_tri("họ và tên", r) or lay_gia_tri("họ tên", r)
+                    email = lay_gia_tri("email", r)
+
+                    if not ten and not email:
+                        continue
+
+                    # Nếu gặp hàng Tổng cộng -> dừng duyệt (các hàng dưới là ký, không phải lương nhân viên)
+                    if "TỔNG CỘNG" in ten.upper():
+                        break
+
+                    found_key = _tim_key_boi_ten_email_new(data, ten, email)
+                    if not found_key:
+                        khong_tim_thay.append(f"{ten or email} (sheet {s})")
+                        continue
+
+                    entry = data[found_key]
+                    lich_su = entry.get("lich_su_bien_dong_luong", [])
+                    if not isinstance(lich_su, list):
+                        lich_su = []
+
+                    truoc = _bien_dong_gan_nhat(lich_su, key_moi)
+
+                    # Đọc tất cả trường cần so sánh
+                    gia_tri_moi = {}
+                    for truong, ten_cot in TRUONG_THUONG_MOI + TRUONG_DAC_BIET_MOI:
+                        val = lay_gia_tri(ten_cot, r)
+                        if val:
+                            gia_tri_moi[truong] = val
+
+                    # Ghi chú từ cột X (index 24) chỉ khi sheet Luong BC-KB
+                    ghi_chu_x = ""
+                    if "luong bc-kb" in s.strip().lower():
+                        try:
+                            cell_x = ws.cell(row=r, column=24)
+                            ghi_chu_x = _chuoi_gia_tri(cell_x.value)
+                        except Exception:
+                            ghi_chu_x = ""
+
+                    if not ten and not email:
+                        continue
+
+                    # Xác định hành động: so sánh với biến động gần nhất
+                    hanh_dong = ""
+                    ly_do = ""
+                    parts = []
+
+                    if truoc is None:
+                        hanh_dong = "Thêm mới"
+                        ly_do = f"Thêm lương tháng {thang_dung}/{nam_dung}"
+                    else:
+                        # So sánh các trường thường (chuẩn hoá số: '3' và '3.0' coi như bằng)
+                        for truong, _ in TRUONG_THUONG:
+                            moi_val = gia_tri_moi.get(truong, "")
+                            cu_val = _chuoi_gia_tri(truoc.get(truong, ""))
+                            moi_so = _chuoi_so(moi_val)
+                            cu_so = _chuoi_so(cu_val)
+                            if moi_so is not None and cu_so is not None:
+                                if moi_so != cu_so:
+                                    parts.append(f"{truong.replace('_', ' ').title()} {cu_val} → {moi_val}")
+                            elif moi_val != cu_val:
+                                parts.append(f"{truong.replace('_', ' ').title()} {cu_val} → {moi_val}")
+
+                        # So sánh các trường đặc biệt (chỉ so nếu mới có giá trị)
+                        for truong, _ in TRUONG_DAC_BIET:
+                            moi_val = gia_tri_moi.get(truong, "")
+                            if not moi_val:
+                                continue  # mới rỗng -> không so
+                            cu_val = _chuoi_gia_tri(truoc.get(truong, ""))
+                            moi_so = _chuoi_so(moi_val)
+                            cu_so = _chuoi_so(cu_val)
+                            if moi_so is not None and cu_so is not None:
+                                if moi_so != cu_so:
+                                    parts.append(f"{truong.replace('_', ' ').title()} {cu_val} → {moi_val}")
+                            elif moi_val != cu_val:
+                                parts.append(f"{truong.replace('_', ' ').title()} {cu_val} → {moi_val}")
+
+                        if not parts:
+                            hanh_dong = "Bỏ qua (giống)"
+                            ly_do = f"Giống biến động {int(truoc.get('thang', 0))}/{int(truoc.get('nam', 0))}"
+                        else:
+                            hanh_dong = "Cập nhật"
+                            ly_do = "; ".join(parts) if parts else f"Cập nhật lương tháng {thang_dung}/{nam_dung}"
+
+                    thay_doi.append({
+                        "sheet": s,
+                        "hoten": ten,
+                        "email": email,
+                        "key": found_key,
+                        "donvi": "",
+                        "hanh_dong": hanh_dong,
+                        "ly_do": ly_do,
+                        "thang_moi": thang_dung,
+                        "nam_moi": nam_dung,
+                        "gia_tri_moi": gia_tri_moi,
+                        "gia_tri_cu": {truong: _chuoi_gia_tri(truoc.get(truong, "")) for truong, _ in TRUONG_THUONG + TRUONG_DAC_BIET} if truoc else {},
+                        "ghi_chu_x": ghi_chu_x,
+                    })
+
+            prog.empty()
+            st.session_state["salary_nap_thay_doi"] = thay_doi
+            st.session_state["salary_nap_khong_tim_thay"] = khong_tim_thay
+
+        # Hiển thị tổng hợp thay đổi (từ session state, có thể là lần vừa kiểm tra hoặc lần trước)
+        thay_doi = st.session_state.get("salary_nap_thay_doi", [])
+        khong_tim_thay = st.session_state.get("salary_nap_khong_tim_thay", [])
+
+        if thay_doi or khong_tim_thay:
+            st.markdown("#### 📋 Tổng hợp thay đổi trước khi lưu")
+            tao_moi = sum(1 for t in thay_doi if t["hanh_dong"] == "Thêm mới")
+            cap_nhat = sum(1 for t in thay_doi if t["hanh_dong"] == "Cập nhật")
+            bo_qua = sum(1 for t in thay_doi if t["hanh_dong"] == "Bỏ qua (giống)")
+
+            c1, c2, c3 = st.columns(3)
+            c1.metric("Thêm mới", tao_moi)
+            c2.metric("Cập nhật", cap_nhat)
+            c3.metric("Bỏ qua (giống)", bo_qua)
+
+            if thay_doi:
+                rows_tong_hop = []
+                for i, t in enumerate(thay_doi):
+                    if t["hanh_dong"] == "Bỏ qua (giống)":
+                        continue  # chỉ hiển thị dòng có biến động thực sự
+                    rows_tong_hop.append({
+                        "STT": i + 1,
+                        "Họ tên": t["hoten"],
+                        "Email": t["email"],
+                        "Hành động": t["hanh_dong"],
+                        "Lý do": t["ly_do"],
+                    })
+                df_hop_le = pd.DataFrame(rows_tong_hop)
+                st.dataframe(df_hop_le, width='stretch', hide_index=True)
+
+            if khong_tim_thay:
+                st.warning(f"⚠️ Không tìm thấy hồ sơ lương cho: {', '.join(khong_tim_thay[:10])}{'...' if len(khong_tim_thay) > 10 else ''}")
+
+            co_thay_doi_can_luu = (tao_moi + cap_nhat) > 0
+            if co_thay_doi_can_luu:
+                if st.button("✅ Xác nhận lưu vào hệ thống", key="btn_xac_nhan_luu_nap", type="primary", width='stretch'):
+                    data = _load_salary_data()
+                    if not isinstance(data, dict):
+                        data = {}
+                    luu_tao = 0
+                    luu_cap = 0
+                    for t in thay_doi:
+                        if t["hanh_dong"] == "Bỏ qua (giống)":
+                            continue
+                        found_key = t["key"]
+                        entry = data.get(found_key)
+                        if not isinstance(entry, dict):
+                            continue
+                        lich_su = entry.get("lich_su_bien_dong_luong", [])
+                        if not isinstance(lich_su, list):
+                            lich_su = []
+
+                        thang_moi = t["thang_moi"]
+                        nam_moi = t["nam_moi"]
+                        gia_tri_moi = t.get("gia_tri_moi", {})
+                        ghi_chu_x = t.get("ghi_chu_x", "")
+
+                        da_co = False
+                        for i, o in enumerate(lich_su):
+                            try:
+                                if int(o.get("nam", 0)) == nam_moi and int(o.get("thang", 0)) == thang_moi:
+                                    moi_item = {
+                                        "nam": str(nam_moi),
+                                        "thang": str(thang_moi),
+                                        "ngay_hieu_luc": f"01/{thang_moi:02d}/{nam_moi}",
+                                        "quyet_dinh_so": "",
+                                        "bac_luong": "",
+                                        "he_so_luong": gia_tri_moi.get("he_so_luong", ""),
+                                        "luong_co_ban": "",
+                                        "pc_ld": gia_tri_moi.get("pc_ld", ""),
+                                        "tien_luong": gia_tri_moi.get("tien_luong", ""),
+                                        "phu_cap": gia_tri_moi.get("phu_cap", ""),
+                                        "he_so_doc_hai": gia_tri_moi.get("he_so_doc_hai", ""),
+                                        "truy_lĩnh": gia_tri_moi.get("truy_lĩnh", ""),
+                                        "truy_thu": gia_tri_moi.get("truy_thu", ""),
+                                        "tong_cong": "",  # cột công thức, không lưu
+                                        "ghi_chu": f"Nạp từ Excel tháng {thang_moi}/{nam_moi}" + (f" | {ghi_chu_x}" if ghi_chu_x else ""),
+                                        "ly_do_bien_dong": t["ly_do"],
+                                    }
+                                    lich_su[i] = moi_item
+                                    da_co = True
+                                    break
+                            except Exception:
+                                continue
+
+                        if not da_co:
+                            moi_item = {
+                                "nam": str(nam_moi),
+                                "thang": str(thang_moi),
+                                "ngay_hieu_luc": f"01/{thang_moi:02d}/{nam_moi}",
+                                "quyet_dinh_so": "",
+                                "bac_luong": "",
+                                "he_so_luong": gia_tri_moi.get("he_so_luong", ""),
+                                "luong_co_ban": "",
+                                "pc_ld": gia_tri_moi.get("pc_ld", ""),
+                                "tien_luong": gia_tri_moi.get("tien_luong", ""),
+                                "phu_cap": gia_tri_moi.get("phu_cap", ""),
+                                "he_so_doc_hai": gia_tri_moi.get("he_so_doc_hai", ""),
+                                "truy_lĩnh": gia_tri_moi.get("truy_lĩnh", ""),
+                                "truy_thu": gia_tri_moi.get("truy_thu", ""),
+                                "tong_cong": "",  # cột công thức, không lưu
+                                "ghi_chu": f"Nạp từ Excel tháng {thang_moi}/{nam_moi}" + (f" | {ghi_chu_x}" if ghi_chu_x else ""),
+                                "ly_do_bien_dong": t["ly_do"],
+                            }
+                            lich_su.append(moi_item)
+
+                        entry["lich_su_bien_dong_luong"] = lich_su
+                        entry["cap_nhat_luc"] = datetime.now().strftime("%d/%m/%Y %H:%M:%S")
+
+                        if da_co:
+                            luu_cap += 1
+                        else:
+                            luu_tao += 1
+
+                    if _save_salary_data(data):
+                        load_json_from_db.clear()
+                        st.session_state["salary_nap_thay_doi"] = []
+                        st.session_state["salary_nap_khong_tim_thay"] = []
+                        st.success(f"✅ Hoàn tất nạp bảng lương tháng {thang_moi}/{nam_moi}: tạo mới {luu_tao}, cập nhật {luu_cap}.")
+                        st.rerun()
+                    else:
+                        st.error("❌ Không lưu được dữ liệu vào Supabase.")
+        else:
+            st.info("Không có thay đổi nào cần lưu (tất cả đều bỏ qua vì giống biến động gần nhất).")

@@ -98,12 +98,14 @@ def init_session_state():
 # ============================================================
 PAGE_PERMISSIONS = {
     "admin": [
-        "dashboard", "profile", "salary", "finance",
-        "journal", "user_admin", "knowledge", "settings",
+        "profile", "salary", "finance",
+        "user_admin", "workspace", "journal_admin", "data_management",
+        "settings",
     ],
     "manager": [
-        "dashboard", "profile", "salary", "finance",
-        "journal", "knowledge", "settings",
+        "profile", "salary", "finance",
+        "workspace", "journal_admin", "data_management",
+        "settings",
     ],
     "ke_toan": [
         "salary",
@@ -118,8 +120,8 @@ PAGE_PERMISSIONS = {
 
 # Trang mặc định theo role (khi đăng nhập xong)
 DEFAULT_PAGE_BY_ROLE = {
-    "admin": "dashboard",
-    "manager": "dashboard",
+    "admin": "profile",
+    "manager": "profile",
     "ke_toan": "salary",
     "user": "profile",
     "guest": "profile",

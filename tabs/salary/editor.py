@@ -40,9 +40,9 @@ def render_editor(ctx):
     # Nut tao bang luong thang
     m_cols = st.columns([1, 1, 2])
     with m_cols[0]:
-        m_thang = st.number_input("Tháng", min_value=1, max_value=12, value=12, key="m20_create_thang")
+        m_thang = st.selectbox("Tháng", options=list(range(1, 13)), index=datetime.now().month - 1, key="m20_create_thang")
     with m_cols[1]:
-        m_nam = st.number_input("Năm", min_value=2020, max_value=2030, value=2026, key="m20_create_nam")
+        m_nam = st.selectbox("Năm", options=[datetime.now().year, datetime.now().year + 1], index=0, key="m20_create_nam")
     with m_cols[2]:
         st.write("")
         st.write("")

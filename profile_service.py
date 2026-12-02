@@ -208,6 +208,8 @@ def _lookup_phan_loai_from_catalog(ten_cong_trinh, noi_cong_bo, doi, issn, nam_c
 
     matches = []
     for key, entry in catalog.items():
+        if not isinstance(entry, dict):
+            continue
         if doi_n and _norm(entry.get("doi")) == doi_n:
             matches.append(entry)
             continue

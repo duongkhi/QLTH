@@ -127,7 +127,12 @@ def _get_latest_change(rec: dict) -> dict:
     lich_su = rec.get("lich_su_bien_dong_luong", [])
     if not lich_su:
         return {}
-    return max(lich_su, key=lambda b: (b.get("nam", 0), b.get("thang", 0)))
+    def _key(b):
+        try:
+            return (int(b.get("nam", 0)), int(b.get("thang", 0)))
+        except Exception:
+            return (0, 0)
+    return max(lich_su, key=_key)
 
 
 def _find_users_by_name(q: str, users_with_salary: dict) -> list:

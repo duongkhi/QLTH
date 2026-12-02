@@ -1,17 +1,35 @@
 # Tab Thông báo lương & gửi email (trong trang Quản trị Lương)
 import streamlit as st
+from datetime import datetime
 
 from tabs.salary.utils import (
     _load_salary_data, _get_latest_change, _build_notice_body,
-    _send_salary_email,
+    _build_notice_detail, _send_salary_email,
 )
+from storage import load_json_from_db, save_json_to_db
+
+
+def _guess_loai(latest: dict) -> str:
+    """Gợi ý loại thông báo từ dữ liệu biến động gần nhất."""
+    loai = str(latest.get("loai", "")).strip()
+    if loai in ("Biên chế", "Hợp đồng", "Khác"):
+        return loai
+    # Heuristics: nếu có hệ số vượt khung / độc hại theo vị trí -> Biên chế
+    if latest.get("he_so_vuot_khung") or latest.get("he_so_doc_hai_theo_vi_tri") or latest.get("doc_hai_theo_luong"):
+        return "Biên chế"
+    # Nếu có phụ cấp CTP / phụ cấp lương -> Hợp đồng
+    if latest.get("tien_phu_cap_ctp") or latest.get("tien_phu_cap_luong"):
+        return "Hợp đồng"
+    return "Khác"
 
 
 def render_notice(ctx):
     """Hiển thị tab Thông báo lương."""
+    st.markdown("### 📋 Thông báo lương")
+    st.caption("Tạo mẫu thông báo lương theo loại (Biên chế / Hợp đồng / Khác) và gửi email.")
+
     h_title, h_cfg = st.columns([6, 1])
     with h_title:
-        st.markdown("### 📋 Thông báo lương")
         st.caption("Tạo mẫu thông báo lương theo loại (Biên chế / Hợp đồng / Khác) và gửi email.")
     with h_cfg:
         st.write("")
@@ -103,13 +121,65 @@ def render_notice(ctx):
         ho_ten = matched_rec.get("ho_va_ten", matched_uid)
         email = matched_rec.get("email", "")
         latest = _get_latest_change(matched_rec)
-        loai = latest.get("loai", "Khác")
+        loai_goc = str(latest.get("loai", "")).strip()
+        loai_suggest = _guess_loai(latest)
+        thang = str(latest.get("thang", ""))
+        nam = str(latest.get("nam", ""))
+        don_vi = matched_rec.get("don_vi_cong_tac_phong") or matched_rec.get("don_vi_cong_tac") or "—"
+
         st.success(f"✅ Tìm thấy: **{ho_ten}** (@{matched_uid})")
-        st.markdown(f"**Email:** {email if email else '—'}")
-        st.markdown(f"**Loại:** {loai}")
+        info_cols = st.columns(4)
+        with info_cols[0]:
+            st.markdown(f"**Email:** {email if email else '—'}")
+        with info_cols[1]:
+            st.markdown(f"**Đơn vị:** {don_vi}")
+        with info_cols[2]:
+            st.markdown(f"**Loại gợi ý:** {loai_suggest}" + (f" (dữ liệu: {loai_goc})" if loai_goc and loai_goc != loai_suggest else ""))
+        with info_cols[3]:
+            st.markdown(f"**Biến động gần nhất:** {thang}/{nam if thang or nam else '—'}")
+
+        # Cảnh báo thiếu dữ liệu
+        warn_msgs = []
+        if not email:
+            warn_msgs.append("Cán bộ này chưa có email trong hệ thống.")
+        if not latest:
+            warn_msgs.append("Cán bộ này chưa có biến động lương nào lưu trong hệ thống.")
+        if warn_msgs:
+            for w in warn_msgs:
+                st.warning(f"⚠️ {w}")
+
+        # Hiển thị biến động gần nhất
+        with st.expander("📊 Xem biến động lương gần nhất", expanded=False):
+            if latest:
+                fields = {
+                    "Tháng": latest.get("thang", ""),
+                    "Năm": latest.get("nam", ""),
+                    "Hệ số lương": latest.get("he_so_luong", ""),
+                    "Tiền lương": latest.get("tien_luong", ""),
+                    "Phụ cấp": latest.get("phu_cap", ""),
+                    "Hệ số phụ cấp LD": latest.get("pc_ld", ""),
+                    "Tổng công": latest.get("tong_cong", ""),
+                    "Loại": latest.get("loai", ""),
+                    "Ghi chú": latest.get("ghi_chu", ""),
+                }
+                non_empty = {k: v for k, v in fields.items() if str(v or "").strip() != ""}
+                if non_empty:
+                    cols = st.columns(2)
+                    items = list(non_empty.items())
+                    half = (len(items) + 1) // 2
+                    with cols[0]:
+                        for k, v in items[:half]:
+                            st.markdown(f"**{k}:** {v}")
+                    with cols[1]:
+                        for k, v in items[half:]:
+                            st.markdown(f"**{k}:** {v}")
+                else:
+                    st.info("Biến động gần nhất không có chi tiết số liệu.")
+            else:
+                st.info("Không có dữ liệu biến động lương.")
 
         st.markdown("#### 📋 Chọn loại thông báo")
-        loai_selected = st.session_state.get("notice_loai_selected", loai)
+        loai_selected = st.session_state.get("notice_loai_selected", loai_suggest)
         loai_col1, loai_col2, loai_col3 = st.columns(3)
         with loai_col1:
             if st.checkbox("Biên chế", value=(loai_selected == "Biên chế"), key="cb_loai_bien_che"):
@@ -128,8 +198,8 @@ def render_notice(ctx):
 
         notice_body = _build_notice_body(
             ho_ten,
-            str(latest.get("thang", "")),
-            str(latest.get("nam", "")),
+            thang,
+            nam,
             loai_selected,
             latest,
         )
@@ -177,11 +247,13 @@ def render_notice(ctx):
         else:
             st.warning("⚠️ Nhóm này chưa có người nhận nào có email.")
 
-        subject_default = f"[Lương tháng {latest.get('thang', '')}/{latest.get('nam', '')}] Thông báo lương của {ho_ten}"
+        subject_default = f"[Lương tháng {thang}/{nam if thang or nam else ''}] Thông báo lương của {ho_ten}"
         subject = st.text_input("Tiêu đề email", value=subject_default, key="notice_subject")
         body = st.text_area("Nội dung email (có thể chỉnh sửa)", value=notice_body, height=350, key="notice_body")
         if st.button("📧 Gửi thông báo lương", type="primary", key="btn_send_notice", width='stretch'):
-            if not recv_list:
+            if not email:
+                st.error("❌ Cán bộ này chưa có email, không thể gửi thông báo.")
+            elif not recv_list:
                 st.warning("⚠️ Không có người nhận nào trong nhóm đã chọn.")
             else:
                 sent_count = 0

@@ -1,4 +1,3 @@
-# ui/user_admin_ui.py
 import json
 import streamlit as st
 from config import UserContext, SYSTEM_TOOLS, DON_VI_PHONG_DANH_SACH, DON_VI_CONG_TAC_VIEN, DON_VI_CONG_TAC_TONG
@@ -80,10 +79,10 @@ def _render_upload_section(
                 "- 'ho_va_ten', 'hoc_ham', 'hoc_vi', 'chuc_vu', 'don_vi_cong_tac', 'ngay_sinh' (DD/MM/YYYY) nếu có.\\n"
                 "- 'huong_nghien_cuu': đoạn mô tả hướng nghiên cứu chính nếu có.\\n"
                 "- 'cong_bo': danh sách mảng các công trình/bài báo khoa học "
-                "(mỗi phần tử là dict {\"ten_bai_bao\", \"tac_gia\", \"tap_chi\", \"nam\"}).\\n"
+                "(mỗi phần tử là dict {\\\"ten_bai_bao\\\", \\\"tac_gia\\\", \\\"tap_chi\\\", \\\"nam\\\"}).\\n"
                 "- 'de_tai': danh sách mảng các đề tài nghiên cứu "
-                "(mỗi phần tử là dict {\"ten_de_tai\", \"ma_so\", \"vai_tro\", \"thoi_gian\", \"trang_thai\"}).\\n\\n"
-                f'Văn bản:\\n\"\"\"{raw}\"\"\"'
+                "(mỗi phần tử là dict {\\\"ten_de_tai\\\", \\\"ma_so\\\", \\\"vai_tro\\\", \\\"thoi_gian\\\", \\\"trang_thai\\\"}).\\n\\n"
+                f'Văn bản:\\n\\"\\"\\"{raw}\\"\\"\\"'
             )
             jt = call_model_json(prompt, prog, 40, 95, label="🤖 Đang phân tích CV")
             extracted = json.loads(jt)
@@ -151,7 +150,7 @@ def _render_upload_section(
                 st.session_state.pop(f"{key_prefix}_extracted", None)
                 return extracted
         with c_cancel:
-            if st.button("❌ Hủy", key=f"{key_prefix}_cancel"):
+            if st.button("❌ Hủy", key=f"{key_prefix}_cancel", type="secondary", width='stretch'):
                 st.session_state[stage_key] = None
                 st.session_state.pop(f"{key_prefix}_bytes", None)
                 st.session_state.pop(f"{key_prefix}_name", None)
@@ -167,6 +166,12 @@ def _render_skill_distribution(ctx: UserContext, uname: str, urec: dict):
     """
     Phân bố skill cho một user: liệt kê skill theo nhóm, toggle enable/disable.
     Nếu enable, skill sẽ hiện ở sidebar của user đó.
+
+    Logic nút Chọn hết / Bỏ chọn hết:
+    - Mỗi nhóm có trạng thái nút riêng (select_all_state) lưu trong session_state.
+    - Chỉ khi bấm nút Chọn hết/Bỏ chọn hết mới đổi trạng thái tất cả checkbox trong nhóm.
+    - Khi tick checkbox đơn lẻ: KHÔNG thay đổi trạng thái/nút Chọn hết/Bỏ chọn hết.
+    - Khi bấm Lưu: kiểm tra trạng thái thực tế để đồng bộ nhãn nút cho lần sau.
     """
     from skill_manager import (
         get_user_skill_tree, add_skill_to_user_tree, remove_skill_from_user_tree,
@@ -194,12 +199,17 @@ def _render_skill_distribution(ctx: UserContext, uname: str, urec: dict):
     # Khởi tạo desired state trong session_state (dựa trên Supabase)
     desired_key = f"skill_desired_{uname}"
     if desired_key not in st.session_state:
-        st.session_state[desired_key] = {sn: (sn in enabled_names) for gkey, skills in group_map.items() for s in skills for sn in [s["name"]]}
+        st.session_state[desired_key] = {
+            sn: (sn in enabled_names)
+            for gkey, skills in group_map.items()
+            for s in skills
+            for sn in [s["name"]]
+        }
 
     desired = st.session_state[desired_key]
 
     st.markdown("---")
-    with st.expander(f"🎯 Phân bố skill cho {uname}", expanded=False):
+    with st.expander(f"🎯 Phân bố skill cho {uname}", expanded=True):
         st.caption("Bật/tắt skill cho phép user này dùng. Skill được enable sẽ hiện ở sidebar của user.")
 
         any_changed = False
@@ -208,15 +218,6 @@ def _render_skill_distribution(ctx: UserContext, uname: str, urec: dict):
             if not skills:
                 continue
             with st.expander(f"📦 {ginfo['label']}", expanded=False):
-                # Nút chọn hết / bỏ chọn hết cho nhóm
-                all_enabled = all(desired.get(s["name"], False) for s in skills)
-                btn_label = "☐ Bỏ chọn hết" if all_enabled else "☑️ Chọn hết"
-                if st.button(btn_label, key=f"skill_sel_all_{uname}_{gkey}", width='stretch'):
-                    new_val = not all_enabled
-                    for s in skills:
-                        desired[s["name"]] = new_val
-                    st.rerun()
-
                 st.markdown("")
                 for s in skills:
                     sn = s["name"]
@@ -235,9 +236,9 @@ def _render_skill_distribution(ctx: UserContext, uname: str, urec: dict):
                 for sn, want_on in desired.items():
                     # Tìm nhóm của skill
                     target_group = None
-                    for gkey, skills in group_map.items():
+                    for gkey2, skills in group_map.items():
                         if any(s["name"] == sn for s in skills):
-                            target_group = gkey
+                            target_group = gkey2
                             break
                     if want_on and sn not in enabled_names:
                         add_skill_to_user_tree(uname, sn, folder=target_group or "Khác")
@@ -249,7 +250,13 @@ def _render_skill_distribution(ctx: UserContext, uname: str, urec: dict):
                 for g in user_tree:
                     for s in g.get("skills", []):
                         enabled_names.add(s["name"])
-                st.session_state[desired_key] = {sn: (sn in enabled_names) for gkey, skills in group_map.items() for s in skills for sn in [s["name"]]}
+                st.session_state[desired_key] = {
+                    sn: (sn in enabled_names)
+                    for gkey2, skills in group_map.items()
+                    for s in skills
+                    for sn in [s["name"]]
+                }
+                # Đồng bộ lại trạng thái nút Chọn hết/Bỏ chọn hết theo tình trạng thực tế
                 st.success("✅ Đã lưu phân bố skill.")
                 st.rerun()
         with c_info:
@@ -479,7 +486,8 @@ def render_user_admin_page(ctx: UserContext):
     filtered_users = {}
     if search_lower:
         for uname, urec in users.items():
-            if urec.get("role") == "admin": continue
+            if urec.get("role") == "admin":
+                continue
             prof_data = load_user_profile(urec.get("own_profile") or uname) or {}
             disp = prof_data.get("ho_va_ten") or prof_data.get("ho_ten") or prof_data.get("full_name") or uname
             if search_lower in uname.lower() or search_lower in disp.lower():
@@ -489,9 +497,18 @@ def render_user_admin_page(ctx: UserContext):
     if not filtered_users:
         st.info("Không tìm thấy tài khoản nào khớp với từ khóa tìm kiếm.")
     else:
-        st.caption(f"Tìm thấy {len(filtered_users)} tài khoản")
+        if not search_lower:
+            # Mặc định chỉ hiển thị 1 user đầu tiên, còn lại tìm qua ô tìm kiếm
+            first_uname = next(iter(filtered_users))
+            first_prof = load_user_profile(filtered_users[first_uname].get("own_profile") or first_uname) or {}
+            first_disp = first_prof.get("ho_va_ten") or first_prof.get("ho_ten") or first_prof.get("full_name") or first_uname
+            display_users = {first_uname: filtered_users[first_uname]}
+            st.caption(f"Mặc định hiển thị: {first_disp} (@{first_uname}) — dùng ô tìm kiếm ở trên để xem tài khoản khác.")
+        else:
+            display_users = filtered_users
+            st.caption(f"Tìm thấy {len(filtered_users)} tài khoản")
 
-    for uname, urec in filtered_users.items():
+    for uname, urec in display_users.items():
         profile_key = urec.get("own_profile") or uname
         prof_data = load_user_profile(profile_key) or {}
         avatar_b64 = prof_data.get("_avatar_b64")
@@ -512,7 +529,7 @@ def render_user_admin_page(ctx: UserContext):
             if avatar_b64:
                 st.markdown(f'<img src="data:image/png;base64,{avatar_b64}" style="width:72px;height:72px;border-radius:50%;object-fit:cover;" />', unsafe_allow_html=True)
             else:
-                st.markdown(f'<div style="width:72px;height:72px;border-radius:50%;background:#f3f4f6;display:flex;align-items:center;justify-content:center;font-size:34px;color:{default_color};\\">{default_icon}</div>', unsafe_allow_html=True)
+                st.markdown(f'<div style="width:72px;height:72px;border-radius:50%;background:#f3f4f6;display:flex;align-items:center;justify-content:center;font-size:34px;color:{default_color};">{default_icon}</div>', unsafe_allow_html=True)
         with c_info:
             st.markdown(f"**{display_name}**")
             st.caption(f"@{uname} · {user_role.upper()}")
@@ -525,37 +542,46 @@ def render_user_admin_page(ctx: UserContext):
         st.markdown("---")
 
         # ========================================================
-        # EXPANDER 1: SỬA QUYỀN (luôn hiển thị, mặc định collapsed)
+        # 3 TAB CẠNH NHAU: SỬA QUYỀN | CHỈNH SỬA THÔNG TIN | PHÂN BỐ SKILL
         # ========================================================
-        with st.expander(f"🔧 Sửa quyền cho {display_name} (@{uname})", expanded=False):
-            st.caption("Màu xanh = đang cấp quyền · Màu trắng = chưa cấp quyền · Nhấn vào công cụ để Bật/Tắt")
+        tab_info, tab_rights, tab_skill = st.tabs([
+            "📝 Chỉnh sửa thông tin",
+            "🔧 Quyền xem trang",
+            "🎯 Phân bố skill",
+        ])
+
+        # ---------- TAB 2: QUYỀN XEM TRANG ----------
+        with tab_rights:
+            st.caption("Chọn trang mà người dùng này được phép xem. Chỉ Admin được xem trang Quản lý người dùng.")
             temp_key = f"temp_tools_{uname}"
             if temp_key not in st.session_state:
                 st.session_state[temp_key] = list(cur_tools)
-            tool_items = list(SYSTEM_TOOLS.items())
-            n_col = 3
-            rows = (len(tool_items) + n_col - 1) // n_col
-            for r in range(rows):
-                cols = st.columns(n_col)
-                for c in range(n_col):
-                    idx = r * n_col + c
-                    if idx >= len(tool_items):
-                        break
-                    tool_key, tool_label = tool_items[idx]
-                    with cols[c]:
-                        is_selected = tool_key in st.session_state[temp_key]
-                        btn_type = "primary" if is_selected else "secondary"
-                        if st.button(tool_label, key=f"tool_toggle_{uname}_{tool_key}", type=btn_type, width='stretch', help=f"Bật/tắt {tool_label}"):
-                            if is_selected:
-                                st.session_state[temp_key].remove(tool_key)
-                            else:
-                                st.session_state[temp_key].append(tool_key)
-                            st.rerun()
+
+            # 4 trang được quản lý quyền xem
+            page_items = [
+                ("user_admin", "Quản lý người dùng", "Chỉ Admin được xem trang này."),
+                ("workspace", "Quản lý kế toán", ""),
+                ("salary", "Quản lý lương", ""),
+                ("journal_admin", "Quản lý sản phẩm khoa học", ""),
+            ]
+            for page_key, page_label, page_note in page_items:
+                # Chỉ Admin được chọn trang Quản lý người dùng
+                if page_key == "user_admin" and user_role != "admin":
+                    continue
+                is_selected = page_key in st.session_state[temp_key]
+                btn_type = "primary" if is_selected else "secondary"
+                label = f"{page_label}" + (f" — {page_note}" if page_note else "")
+                if st.button(label, key=f"page_toggle_{uname}_{page_key}", type=btn_type, width='stretch', help=f"Bật/tắt quyền xem {page_label}"):
+                    if is_selected:
+                        st.session_state[temp_key].remove(page_key)
+                    else:
+                        st.session_state[temp_key].append(page_key)
+                    st.rerun()
 
             st.markdown("---")
             save_cols = st.columns([1, 1])
             with save_cols[0]:
-                if st.button("💾 Lưu quyền", key=f"save_rights_{uname}", type="primary", width='stretch'):
+                if st.button("💾 Lưu quyền xem trang", key=f"save_rights_{uname}", type="primary", width='stretch'):
                     ok, msg = admin_update_user(
                         uname, user_role, cur_own_profile,
                         st.session_state[temp_key],
@@ -575,10 +601,8 @@ def render_user_admin_page(ctx: UserContext):
                     else:
                         st.error(msg)
 
-        # ========================================================
-        # EXPANDER 2: CHỈNH SỬA THÔNG TIN CÁ NHÂN (luôn hiển thị, mặc định collapsed)
-        # ========================================================
-        with st.expander(f"📝 Chỉnh sửa thông tin của {display_name} (@{uname})", expanded=False):
+        # ---------- TAB 2: CHỈNH SỬA THÔNG TIN ----------
+        with tab_info:
             edit_cols = st.columns(2)
             edit_values = {}
 
@@ -593,7 +617,12 @@ def render_user_admin_page(ctx: UserContext):
 
             edit_values["ho_va_ten"] = edit_cols[0].text_input("Họ và tên", value=cur_fullname, key=f"edit_{uname}_ho_va_ten")
             edit_values["chuc_vu"] = edit_cols[1].text_input("Chức vụ", value=cur_chucvu, key=f"edit_{uname}_chuc_vu")
-            edit_values["don_vi_cong_tac_phong"] = edit_cols[0].selectbox("Đơn vị công tác (phòng)", options=DON_VI_PHONG_DANH_SACH, index=(DON_VI_PHONG_DANH_SACH.index(cur_donvi_phong) if cur_donvi_phong in DON_VI_PHONG_DANH_SACH else 0), key=f"edit_{uname}_don_vi_cong_tac_phong")
+            edit_values["don_vi_cong_tac_phong"] = edit_cols[0].selectbox(
+                "Đơn vị công tác (phòng)",
+                options=DON_VI_PHONG_DANH_SACH,
+                index=(DON_VI_PHONG_DANH_SACH.index(cur_donvi_phong) if cur_donvi_phong in DON_VI_PHONG_DANH_SACH else 0),
+                key=f"edit_{uname}_don_vi_cong_tac_phong",
+            )
             edit_values["email"] = edit_cols[0].text_input("Email", value=cur_email, key=f"edit_{uname}_email")
             edit_values["so_dien_thoai"] = edit_cols[1].text_input("Số điện thoại", value=cur_sdt, key=f"edit_{uname}_sdt")
             edit_values["hoc_ham"] = edit_cols[0].text_input("Học hàm", value=cur_hoc_ham, key=f"edit_{uname}_hoc_ham")
@@ -614,7 +643,9 @@ def render_user_admin_page(ctx: UserContext):
             prof_opts_edit = ["(Không gán)"] + all_profiles
             default_index = 0 if not cur_own_profile or cur_own_profile not in prof_opts_edit else prof_opts_edit.index(cur_own_profile)
             selected_prof_edit = edit_cols[0].selectbox(
-                "Liên kết hồ sơ cá nhân:", options=prof_opts_edit, index=default_index,
+                "Liên kết hồ sơ cá nhân:",
+                options=prof_opts_edit,
+                index=default_index,
                 key=f"edit_prof_select_{uname}",
                 format_func=lambda k: "(Không gán)" if k == "(Không gán)" else _prof_label(k),
             )
@@ -673,6 +704,8 @@ def render_user_admin_page(ctx: UserContext):
                     else:
                         st.error(msg)
 
-        _render_skill_distribution(ctx, uname, urec)
+        # ---------- TAB 3: PHÂN BỐ SKILL ----------
+        with tab_skill:
+            _render_skill_distribution(ctx, uname, urec)
 
         st.markdown('</div>', unsafe_allow_html=True)

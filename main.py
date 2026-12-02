@@ -26,7 +26,6 @@ from ui.sidebar import render_sidebar
 from ui.profile_ui import render_public_profile, render_settings_page
 from ui.workspace_ui import render_workspace_module
 from ui.user_admin_ui import render_user_admin_page
-from ui.salary_management import render_salary_management_page
 from ui.skill_ui import render_skill_page
 from skill_manager import ensure_statistics_skill, ensure_quan_ly_lich_lam_viec_skill, ensure_tao_bang_luong_thang_m20_skill, ensure_quan_ly_tai_lieu_bien_dong_skill, run_skill
 from ui.journal_admin_ui import render_journal_admin_page
@@ -35,14 +34,46 @@ from ui.notification_ui import render_notification_page
 from ui.local_session import load_local_session, clear_local_session
 from name_mapping import sync_name_mapping
 
-# Import trang mới từ pages/ (dùng làm skeleton, gọi nội dung cũ từ ui/)
-from pages.dashboard import render_dashboard
-from pages.profile import render_profile
-from pages.salary import render_salary
-from pages.finance import render_finance
-from pages.journal import render_journal
-from pages.knowledge import render_knowledge
-from pages.settings import render_settings
+from ui.finance_module import render_finance_module
+from ui.journal_admin_ui import render_journal_admin_page
+from ui.knowledge_ui import render_knowledge_ui
+from tabs.salary import render_overview, render_notice
+
+
+def render_profile(ctx: UserContext):
+    """Trang hồ sơ cá nhân."""
+    st.markdown('<div class="card">', unsafe_allow_html=True)
+    st.title("👤 Hồ sơ cá nhân")
+    st.caption(f"Tài khoản: **{ctx.username}** · Vai trò: **{ctx.role.upper()}**")
+
+    if ctx.own_profile:
+        st.info(f"Hồ sơ gắn kết: **{ctx.own_profile}**")
+        if st.button("👁️ Xem trang công khai", width='stretch'):
+            st.session_state.viewing_profile = ctx.own_profile
+            st.session_state.view_mode = "public_profile"
+            st.rerun()
+    else:
+        st.warning("⚠️ Tài khoản của bạn chưa được gán hồ sơ cá nhân. Vui lòng liên hệ Admin.")
+
+    st.markdown('</div>', unsafe_allow_html=True)
+
+
+def render_salary(ctx: UserContext):
+    """Trang quản trị lương."""
+    st.markdown('<div class="card">', unsafe_allow_html=True)
+    st.title("💰 Quản trị Lương")
+    st.caption("Chi Admin và Kế toán lương được truy cập.")
+
+    tabs = st.tabs(["📊 Tổng hợp", "📋 Thông báo lương"])
+
+    with tabs[0]:
+        render_overview(ctx)
+
+    with tabs[1]:
+        render_notice(ctx)
+
+    st.markdown('</div>', unsafe_allow_html=True)
+
 
 st.set_page_config(
     page_title="Hệ Thống Hồ Sơ & AI Agent",
@@ -389,19 +420,17 @@ with col_main:
     if mode == "public_profile":
         render_public_profile(ctx, st.session_state.viewing_profile)
     elif mode == "settings":
-        render_settings(ctx)
-    elif mode == "dashboard":
-        render_dashboard(ctx)
+        render_settings_page(ctx)
     elif mode == "profile":
         render_profile(ctx)
     elif mode == "salary":
         render_salary(ctx)
     elif mode == "finance":
-        render_finance(ctx)
+        render_finance_module(ctx)
     elif mode == "journal":
-        render_journal(ctx)
+        render_journal_admin_page(ctx)
     elif mode == "knowledge":
-        render_knowledge(ctx)
+        render_knowledge_ui(ctx)
     elif mode == "user_admin":
         if ctx.role == "admin":
             render_user_admin_page(ctx)
