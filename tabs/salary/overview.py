@@ -490,8 +490,7 @@ def render_overview(ctx):
                 ("ly_do_bien_dong", "Lý do biến động (bắt buộc)", n_cols[0]),
             ]
             for k, label, col in field_defs:
-                with col:
-                    new_fields[k] = st.text_input(label, key=f"salary_th_new_field_{view_uid}_{k}")
+                pass  # placeholder, se duoc render o duoi theo visible_fields
 
             st.markdown("**📎 Minh chứng (tùy chọn):**")
             extracted_new = _render_salary_upload_section(
