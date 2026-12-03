@@ -5,6 +5,7 @@ from datetime import datetime
 from tabs.salary.utils import (
     _load_salary_data, _get_latest_change, _build_notice_body,
     _build_notice_detail, _send_salary_email,
+    _fmt_he_so, _fmt_tien,
 )
 from storage import load_json_from_db, save_json_to_db
 
@@ -154,15 +155,18 @@ def render_notice(ctx):
                 fields = {
                     "Tháng": latest.get("thang", ""),
                     "Năm": latest.get("nam", ""),
-                    "Hệ số lương": latest.get("he_so_luong", ""),
-                    "Tiền lương": latest.get("tien_luong", ""),
-                    "Phụ cấp": latest.get("phu_cap", ""),
-                    "Hệ số phụ cấp LD": latest.get("pc_ld", ""),
-                    "Tổng công": latest.get("tong_cong", ""),
+                    "Hệ số lương": _fmt_he_so(latest.get("he_so_luong", "")),
+                    "Tiền lương": _fmt_tien(latest.get("tien_luong", "")),
+                    "Phụ cấp": _fmt_tien(latest.get("phu_cap", "")),
+                    "Hệ số phụ cấp LD": _fmt_he_so(latest.get("pc_ld", "")),
+                    "Tổng công": _fmt_tien(latest.get("tong_cong", "")),
                     "Loại": latest.get("loai", ""),
                     "Ghi chú": latest.get("ghi_chu", ""),
                 }
-                non_empty = {k: v for k, v in fields.items() if str(v or "").strip() != ""}
+                non_empty = {
+                    k: v for k, v in fields.items()
+                    if str(v or "").strip() not in ("", "—", "0 đ")
+                }
                 if non_empty:
                     cols = st.columns(2)
                     items = list(non_empty.items())

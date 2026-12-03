@@ -17,7 +17,7 @@ import re
 import streamlit as st
 
 from supabase_adapter import load_json_from_db, save_json_to_db
-from nvidia_client import call_ai_with_fallback
+from ai_client import call_ai_with_fallback
 from storage import load_user_profile, load_name_mapping
 from security import detect_name_from_data
 
@@ -137,7 +137,7 @@ def _call_gemini_json(prompt: str) -> str | None:
     Gọi NVIDIA API để sinh JSON skill. Giữ tên _call_gemini_json để tương thích.
     """
     try:
-        from nvidia_client import call_nvidia_json
+        from ai_client import call_nvidia_json
     except Exception:
         return None
 

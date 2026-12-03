@@ -119,10 +119,20 @@ def _render_admin_tools(ctx: UserContext):
     if ctx.role == "admin":
         admin_buttons.insert(0, ("🛡️ Quản trị người dùng", "user_admin"))
 
+    allowed_tools = ctx.allowed_tools or []
+    MODE_TO_TOOL = {
+        "workspace": "workspace",
+        "salary": "salary",
+        "journal_admin": "journal_admin",
+        "data_management": "data_management",
+        "user_admin": "user_admin",
+    }
     for label, mode in admin_buttons:
-        allowed = PAGE_PERMISSIONS.get(ctx.role, [])
-        if mode not in allowed:
-            continue
+        # Admin luôn thấy tất cả nút quản trị; các role khác lọc theo allowed_tools
+        if ctx.role != "admin":
+            tool = MODE_TO_TOOL.get(mode)
+            if tool and tool not in allowed_tools:
+                continue
         if st.button(label, key=f"nav_{mode}", width='stretch'):
             st.session_state.view_mode = mode
             st.session_state.pop("_run_skill_name", None)
@@ -186,13 +196,18 @@ def render_sidebar(ctx: UserContext):
     st.markdown('<hr class="sb-divider">', unsafe_allow_html=True)
 
     # =========================================================
-    # 2. CÔNG CỦ QUẢN TRỊ (chỉ admin / manager)
+    # 2. CÔNG CỦ QUẢN TRỊ (hiển thị theo quyền của từng user)
     # =========================================================
-    if is_logged_in and ctx.role in ("admin", "manager", "ke_toan"):
-        st.markdown('<div class="sb-section">', unsafe_allow_html=True)
-        _render_admin_tools(ctx)
-        st.markdown('</div>', unsafe_allow_html=True)
-        st.markdown('<hr class="sb-divider">', unsafe_allow_html=True)
+    if is_logged_in:
+        # Admin luôn thấy nhóm công cụ; các role khác cần có ít nhất một tool trong allowed_tools
+        allowed_tools = ctx.allowed_tools or []
+        tool_modes = ["workspace", "salary", "journal_admin", "data_management"]
+        show_tools = (ctx.role == "admin") or any(m in allowed_tools for m in tool_modes)
+        if show_tools:
+            st.markdown('<div class="sb-section">', unsafe_allow_html=True)
+            _render_admin_tools(ctx)
+            st.markdown('</div>', unsafe_allow_html=True)
+            st.markdown('<hr class="sb-divider">', unsafe_allow_html=True)
 
     # =========================================================
     # 4. CHẾ ĐỘ HIỂN THỊ (dark/light)

@@ -21,6 +21,24 @@ FORM_TEMPLATE_PREFIX = "_form_template_"
 FORM_TEMPLATE_INDEX = "_form_template_index"
 META_KEYS = {"auth_config", "name_mapping", FORM_TEMPLATE_INDEX, "ai_settings", "hermes_skills_registry", "journal_quality_catalog", "publications_index"}
 
+# Các tiền tố key hệ thống trên Supabase (không phải hồ sơ cá nhân)
+SYSTEM_KEY_PREFIXES = (
+    "_",
+    FORM_TEMPLATE_PREFIX,
+    "chat_history_",
+    "finance_",
+    "kb_",
+    "journal_quality_catalog_",
+)
+SYSTEM_EXACT_KEYS = META_KEYS | {
+    "admin_rules",
+    "finance_rules",
+    "finance_projects",
+    "finance_disbursements",
+    "finance_transactions",
+    "journal_quality_catalog_Scimago_2025_index",
+}
+
 # Danh sách công cụ nghiệp vụ có thể cấp quyền cho User / Manager
 # PHẢI đồng bộ với các nút trong ui/sidebar.py (admin_buttons) và routing trong main.py
 SYSTEM_TOOLS = {
@@ -84,6 +102,7 @@ class UserContext:
     role: str
     own_profile: str | None
     allowed_profiles: list = field(default_factory=list)
+    allowed_tools: list = field(default_factory=list)
     is_power: bool = False
 
 
@@ -103,9 +122,7 @@ PAGE_PERMISSIONS = {
         "settings",
     ],
     "manager": [
-        "profile", "salary", "finance",
-        "workspace", "journal_admin", "data_management",
-        "settings",
+        "profile", "settings",
     ],
     "ke_toan": [
         "salary",

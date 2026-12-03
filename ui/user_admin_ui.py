@@ -617,6 +617,13 @@ def render_user_admin_page(ctx: UserContext):
 
             edit_values["ho_va_ten"] = edit_cols[0].text_input("Họ và tên", value=cur_fullname, key=f"edit_{uname}_ho_va_ten")
             edit_values["chuc_vu"] = edit_cols[1].text_input("Chức vụ", value=cur_chucvu, key=f"edit_{uname}_chuc_vu")
+            edit_values["role"] = edit_cols[0].selectbox(
+                "Vai trò (role)",
+                options=["admin", "manager", "ke_toan", "user", "guest"],
+                index=(["admin", "manager", "ke_toan", "user", "guest"].index(user_role) if user_role in ["admin", "manager", "ke_toan", "user", "guest"] else 4),
+                key=f"edit_{uname}_role",
+                help="Quyền xem trang được quy định theo vai trò này (xem config PAGE_PERMISSIONS).",
+            )
             edit_values["don_vi_cong_tac_phong"] = edit_cols[0].selectbox(
                 "Đơn vị công tác (phòng)",
                 options=DON_VI_PHONG_DANH_SACH,
@@ -666,10 +673,11 @@ def render_user_admin_page(ctx: UserContext):
                             edit_values["ho_va_ten"] = upload_extracted_edit["ho_va_ten"]
 
                     # Cập nhật role & profile & tools trong auth_config
+                    new_role = edit_values.get("role", user_role)
                     new_prof_to_save = None if new_prof == "(Không gán)" else new_prof
-                    tools_to_save = list(SYSTEM_TOOLS.keys()) if user_role == "admin" else cur_tools
+                    tools_to_save = list(SYSTEM_TOOLS.keys()) if new_role == "admin" else cur_tools
                     ok, msg = admin_update_user(
-                        uname, user_role, new_prof_to_save, tools_to_save,
+                        uname, new_role, new_prof_to_save, tools_to_save,
                     )
                     if ok:
                         # Cập nhật thông tin chi tiết vào hồ sơ

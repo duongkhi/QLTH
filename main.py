@@ -256,6 +256,7 @@ ctx = UserContext(
     role=role_key,
     own_profile=get_own_profile(user_record, username) if is_logged_in else None,
     allowed_profiles=compute_allowed_profiles(user_record) if is_logged_in else [],
+    allowed_tools=user_record.get("allowed_tools", []) if is_logged_in else [],
     is_power=(role_key in ("admin", "manager")),
 )
 
@@ -405,11 +406,29 @@ with col_main:
         mode = "public_profile"
         st.session_state.view_mode = "public_profile"
 
-    # Kiểm tra quyền truy cập trang theo PAGE_PERMISSIONS
-    allowed_pages = PAGE_PERMISSIONS.get(ctx.role, [])
-    if mode not in allowed_pages and mode not in (
-        "skill_run",  # cho phép chạy skill nếu đã được chọn từ sidebar
-    ):
+    # Kiểm tra quyền truy cập trang dựa trên allowed_tools của user
+    # Role chỉ dùng hiển thị; phân quyền thực tế dùng allowed_tools (cài trong Admin UI)
+    ALLOWED_FOR_ALL = {"public_profile", "settings", "skill_run"}
+
+    TOOL_TO_MODE = {
+        "salary": "salary",
+        "finance": "finance",
+        "workspace": "workspace",
+        "journal_admin": "journal_admin",
+        "data_management": "data_management",
+        "user_admin": "user_admin",
+        "skill_admin": "skill_admin",
+        "knowledge": "knowledge",
+        "form_batch": "workspace",
+    }
+
+    allowed_modes = set(ALLOWED_FOR_ALL)
+    if ctx.role != "admin":
+        for tool, m in TOOL_TO_MODE.items():
+            if tool in (ctx.allowed_tools or []):
+                allowed_modes.add(m)
+
+    if ctx.role != "admin" and mode not in allowed_modes:
         st.error(
             f"🚫 Bạn ({ctx.role}) không có quyền truy cập trang '{mode}'. "
             f"Vui lòng liên hệ Admin để cấp quyền."

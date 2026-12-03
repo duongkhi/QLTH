@@ -5,28 +5,10 @@ from supabase_adapter import (
     load_json_from_db, save_json_to_db, delete_key_from_db,
     list_all_keys, filter_profiles_in_db,
 )
-from config import META_KEYS, FORM_TEMPLATE_PREFIX
+from config import META_KEYS, FORM_TEMPLATE_PREFIX, SYSTEM_KEY_PREFIXES, SYSTEM_EXACT_KEYS
 
 DATA_DIR = "./database"
 LOG_FILE = os.path.join(DATA_DIR, "system_logs.txt")
-
-# Các tiền tố key hệ thống trên Supabase (không phải hồ sơ cá nhân)
-SYSTEM_KEY_PREFIXES = (
-    "_",
-    FORM_TEMPLATE_PREFIX,
-    "chat_history_",
-    "finance_",
-    "kb_",
-    "journal_quality_catalog_",
-)
-SYSTEM_EXACT_KEYS = META_KEYS | {
-    "admin_rules",
-    "finance_rules",
-    "finance_projects",
-    "finance_disbursements",
-    "finance_transactions",
-    "journal_quality_catalog_Scimago_2025_index",
-}
 
 __all__ = [
     "load_json_from_db", "save_json_to_db", "delete_key_from_db",

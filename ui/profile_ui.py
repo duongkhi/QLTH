@@ -29,14 +29,14 @@ from form_templates import (
 
 DEFAULT_PUBLIC_FIELDS = {
     "ho_va_ten", "ho_ten", "full_name", "hoc_ham", "hoc_vi",
-    "chuc_vu", "don_vi", "don_vi_cong_tac", "email", "linh_vuc",
+    "chuc_vu", "don_vi_cong_tac_con", "don_vi", "don_vi_cong_tac", "email", "linh_vuc",
     "huong_nghien_cuu", "de_tai", "cong_bo", "bai_bao", "san_pham_khoa_hoc", "giai_thuong",
 }
 
 HEADER_AND_SECTION_KEYS = {
     "ho_va_ten", "ho_ten", "full_name",
     "hoc_ham", "hoc_vi", "hoc_ham_hoc_vi",
-    "chuc_vu", "don_vi", "don_vi_cong_tac",
+    "chuc_vu", "don_vi_cong_tac_con", "don_vi", "don_vi_cong_tac",
     "huong_nghien_cuu", "linh_vuc_nghien_cuu",
     "de_tai", "cong_bo", "bai_bao", "cong_trinh", "san_pham_khoa_hoc",
 }
@@ -192,7 +192,7 @@ def _generate_ai_research_summary(profile_key: str, data: dict) -> str:
 
     context_payload = {
         "chuyen_nganh": _clean_text(data.get("chuyen_nganh")) or _clean_text(data.get("linh_vuc")),
-        "don_vi": _clean_text(data.get("don_vi_cong_tac")) or _clean_text(data.get("don_vi")),
+        "don_vi": _clean_text(data.get("don_vi_cong_tac_con")) or _clean_text(data.get("don_vi_cong_tac")) or _clean_text(data.get("don_vi")),
         "ket_qua_10_nam": raw_items[:40],
     }
     prompt = (
@@ -339,7 +339,7 @@ def render_public_profile(ctx: UserContext, target_profile_key: str):
         display_heading = full_name
 
     chuc_vu = _clean_text(data.get("chuc_vu"))
-    don_vi = _clean_text(data.get("don_vi_cong_tac")) or _clean_text(data.get("don_vi"))
+    don_vi = _clean_text(data.get("don_vi_cong_tac_con")) or _clean_text(data.get("don_vi_cong_tac")) or _clean_text(data.get("don_vi"))
 
     # =========================================================
     # HEADER: HỌ TÊN & CHỨC VỤ (avatar đã chuyển sang sidebar)
