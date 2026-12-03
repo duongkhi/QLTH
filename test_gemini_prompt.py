@@ -71,7 +71,7 @@ def test_prompt_with_file(file_path):
 
     print("\nDang goi Gemini de phan tich...")
     try:
-        jt = generate_gemini_text_real(prompt)
+        jt, model_name = generate_gemini_text_real(prompt)
         if not jt:
             print("Khong nhan duoc phan hoi tu Gemini")
             return

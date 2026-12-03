@@ -402,13 +402,13 @@ with col_main:
         "view_mode", DEFAULT_PAGE_BY_ROLE.get(ctx.role, "public_profile")
     )
 
-    if not is_logged_in and mode != "public_profile":
+    if not is_logged_in and mode != "public_profile" and mode != "journal_admin":
         mode = "public_profile"
         st.session_state.view_mode = "public_profile"
 
     # Kiểm tra quyền truy cập trang dựa trên allowed_tools của user
     # Role chỉ dùng hiển thị; phân quyền thực tế dùng allowed_tools (cài trong Admin UI)
-    ALLOWED_FOR_ALL = {"public_profile", "settings", "skill_run"}
+    ALLOWED_FOR_ALL = {"public_profile", "settings", "skill_run", "journal_admin"}
 
     TOOL_TO_MODE = {
         "salary": "salary",
@@ -487,7 +487,4 @@ with col_main:
     elif mode == "skill_run":
         _render_skill_run_page(ctx)
     elif mode == "journal_admin":
-        if ctx.role == "admin":
-            render_journal_admin_page(ctx)
-        else:
-            st.error("🚫 Chỉ quản trị viên mới có quyền truy cập trang này.")
+        render_journal_admin_page(ctx)

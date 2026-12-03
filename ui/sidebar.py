@@ -128,8 +128,11 @@ def _render_admin_tools(ctx: UserContext):
         "user_admin": "user_admin",
     }
     for label, mode in admin_buttons:
+        # Nút Sản phẩm khoa học (journal_admin) luôn hiển thị cho tất cả người dùng đã đăng nhập
+        if mode == "journal_admin":
+            pass  # Luôn hiển thị
         # Admin luôn thấy tất cả nút quản trị; các role khác lọc theo allowed_tools
-        if ctx.role != "admin":
+        elif ctx.role != "admin":
             tool = MODE_TO_TOOL.get(mode)
             if tool and tool not in allowed_tools:
                 continue
@@ -199,15 +202,12 @@ def render_sidebar(ctx: UserContext):
     # 2. CÔNG CỦ QUẢN TRỊ (hiển thị theo quyền của từng user)
     # =========================================================
     if is_logged_in:
-        # Admin luôn thấy nhóm công cụ; các role khác cần có ít nhất một tool trong allowed_tools
-        allowed_tools = ctx.allowed_tools or []
-        tool_modes = ["workspace", "salary", "journal_admin", "data_management"]
-        show_tools = (ctx.role == "admin") or any(m in allowed_tools for m in tool_modes)
-        if show_tools:
-            st.markdown('<div class="sb-section">', unsafe_allow_html=True)
-            _render_admin_tools(ctx)
-            st.markdown('</div>', unsafe_allow_html=True)
-            st.markdown('<hr class="sb-divider">', unsafe_allow_html=True)
+        # Tất cả người dùng đã đăng nhập đều thấy nhóm công cụ quản trị
+        # Các nút cụ thể sẽ được lọc trong _render_admin_tools theo allowed_tools
+        st.markdown('<div class="sb-section">', unsafe_allow_html=True)
+        _render_admin_tools(ctx)
+        st.markdown('</div>', unsafe_allow_html=True)
+        st.markdown('<hr class="sb-divider">', unsafe_allow_html=True)
 
     # =========================================================
     # 4. CHẾ ĐỘ HIỂN THỊ (dark/light)

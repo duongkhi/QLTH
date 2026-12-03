@@ -247,7 +247,7 @@ def call_model_json(prompt, progress, start=20, end=95, label="🤖 AI"):
     client = get_client()
     if not client:
         # Không có NVIDIA_API_KEY, thử Gemini thật ngay
-        real = generate_gemini_text_real(prompt)
+        real, model_name = generate_gemini_text_real(prompt)
         if real:
             return real
         raise RuntimeError("Chưa cấu hình NVIDIA_API_KEY và không có GEMINI_API_KEY.")
@@ -268,7 +268,7 @@ def call_model_json(prompt, progress, start=20, end=95, label="🤖 AI"):
             break
 
     # Hết lượt thử NVIDIA → fallback Gemini thật
-    real = generate_gemini_text_real(prompt)
+    real, model_name = generate_gemini_text_real(prompt)
     if real:
         return real
 
@@ -300,15 +300,18 @@ def generate_gemini_text(prompt: str, system: str | None = None) -> str | None:
     return None
 
 
-def generate_gemini_text_real(prompt: str) -> str | None:
+def generate_gemini_text_real(prompt: str) -> tuple[str | None, str | None]:
     """
     Gọi Gemini API thật (Google GenAI) để dùng cho trích xuất CV/tài liệu
     hoặc làm nguồn dự phòng khi NVIDIA NIM gặp lỗi.
     Yêu cầu GEMINI_API_KEY trong st.secrets hoặc biến môi trường.
+
+    Returns:
+        Tuple (text, model_name) hoac (None, None) neu that bai.
     """
     if not _GEMINI_AVAILABLE:
         print("[DEBUG Gemini] _GEMINI_AVAILABLE = False")
-        return None
+        return None, None
 
     api_key = ""
     try:
@@ -322,11 +325,25 @@ def generate_gemini_text_real(prompt: str) -> str | None:
         print(f"[DEBUG Gemini] os.environ.get GEMINI_API_KEY: {'tim thay key' if api_key else 'KHONG TIM THAY KEY'}")
     if not api_key:
         print("[DEBUG Gemini] Khong co GEMINI_API_KEY nao, tra ve None")
-        return None
+        return None, None
 
     try:
         client = genai.Client(api_key=api_key)
-        for model_name in ("gemini-3.8-flash", "gemini-3.5-flash-lite"):
+        # Danh sách model fallback, sap xep theo TPD/RPD con lai cao nhat truoc:
+        # gemini-3.5-flash-lite: 7/15 req, ~60K tokens con lai (da xac nhan ton tai)
+        # gemini-3.8-flash: 3/5 req, ~61K tokens con lai (da dung gan het)
+        # gemini-3.6-flash: 4/5 req, 231.83K/250K tokens (da duoc cap nhat)
+        # Cac model con lai co the khong ton tai hoac chua xac nhan
+        fallback_models = [
+            "gemini-3.5-flash-lite",
+            "gemini-3.8-flash",
+            "gemini-3.6-flash",
+            "gemini-3.1-flash-lite",
+            "gemini-2.5-flash-lite",
+            "gemini-3-flash",
+        ]
+        last_error = None
+        for model_name in fallback_models:
             try:
                 # gemini-3.8-flash khong ho tro ThinkingLevel.MINIMAL -> dung LOW
                 thinking = (
@@ -344,18 +361,23 @@ def generate_gemini_text_real(prompt: str) -> str | None:
                     ),
                 )
                 if resp.text:
-                    print("[DEBUG Gemini] Goi Gemini thanh cong")
-                    return resp.text
-            except GeminiAPIError as e:
-                if e.code in (429, 503, 404):
-                    print(f"[DEBUG Gemini] Model {model_name} loi {e.code}, thu model tiep theo")
-                    continue
-                raise
+                    print(f"[DEBUG Gemini] Goi Gemini thanh cong voi model {model_name}")
+                    return resp.text, model_name
+            except Exception as e:
+                last_error = e
+                # Neu la loi auth (401/403) khong can thu model tiep theo
+                err_str = str(e).lower()
+                if "401" in err_str or "403" in err_str or "unauthorized" in err_str or "forbidden" in err_str:
+                    print(f"[DEBUG Gemini] Model {model_name} loi auth: {e}, bo qua fallback")
+                    raise
+                print(f"[DEBUG Gemini] Model {model_name} loi: {e}, thu model tiep theo")
+                continue
+        print(f"[DEBUG Gemini] Het tat ca model fallback, loi cuoi cung: {last_error}")
     except Exception as e:
         print(f"[DEBUG Gemini] Loi ngoai le: {e}")
-        return None
+        return None, None
     print("[DEBUG Gemini] Khong co model nao tra ve ket qua")
-    return None
+    return None, None
 
 
 def _generate_with_retry(prompt: str, max_retries=1, system: str | None = None):

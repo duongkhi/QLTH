@@ -542,7 +542,7 @@ def _handle_file(user_q: str, file_bytes: bytes, filename: str,
 
     prompt = _build_file_extract_prompt(raw_text, filename)
     try:
-        extracted_text = generate_gemini_text_real(prompt)
+        extracted_text, model_name = generate_gemini_text_real(prompt)
         if not extracted_text:
             return (
                 "⚠️ Đã đính kèm file nhưng hệ thống chưa cấu hình GEMINI_API_KEY, "

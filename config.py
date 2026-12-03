@@ -122,7 +122,7 @@ PAGE_PERMISSIONS = {
         "settings",
     ],
     "manager": [
-        "profile", "settings",
+        "profile", "settings", "journal_admin",
     ],
     "ke_toan": [
         "salary",

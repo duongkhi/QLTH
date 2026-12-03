@@ -956,7 +956,7 @@ QUAN_LY_TAI_LIEU_BIEN_DONG_CODE = '''def execute(args, ctx):
 
             try:
                 from ai_client import generate_gemini_text_real
-                resp = generate_gemini_text_real(prompt)
+                resp, model_name = generate_gemini_text_real(prompt)
                 if not resp:
                     errors.append(f"{fname}: Gemini khong tra ve ket qua")
                     continue

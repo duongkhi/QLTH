@@ -79,7 +79,7 @@ def extract_contract_info(text: str) -> dict:
     )
 
     try:
-        resp = generate_gemini_text_real(prompt)
+        resp, model_name = generate_gemini_text_real(prompt)
         if not resp:
             return {}
         resp = resp.strip()

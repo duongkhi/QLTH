@@ -85,7 +85,7 @@ def _extract_qd_luong(text: str) -> dict:
         "Neu truong nao khong co, de chuoi rong \"\".\n\nVan ban:\n" + text[:4000]
     )
     try:
-        resp = generate_gemini_text_real(prompt)
+        resp, model_name = generate_gemini_text_real(prompt)
         if not resp:
             return {}
         resp = resp.strip()
@@ -530,7 +530,7 @@ def _render_salary_upload_section(ctx, target_uid: str, key_prefix: str, stage_k
                         "Trả về CHỈ duy nhất một đối tượng JSON thuần khiết, không được kèm markdown, không được bọc trong ```json ..., không giải thích thêm.\n\n"
                         f'Nội dung minh chứng:\n"""{raw}"""'
                     )
-                    jt = generate_gemini_text_real(prompt)
+                    jt, model_name = generate_gemini_text_real(prompt)
                     if not jt:
                         st.error("❌ Không trích xuất được thông tin từ file.")
                         st.session_state[stage_key] = None
@@ -572,7 +572,7 @@ def _render_salary_upload_section(ctx, target_uid: str, key_prefix: str, stage_k
                         "Trả về CHỈ duy nhất một đối tượng JSON thuần khiết, không được kèm markdown, không được bọc trong ```json ..., không giải thích thêm.\n\n"
                         f'Nội dung minh chứng:\n"""{raw}"""'
                     )
-                    jt = generate_gemini_text_real(prompt)
+                    jt, model_name = generate_gemini_text_real(prompt)
                     if not jt:
                         st.error("❌ Không trích xuất được thông tin từ file.")
                         st.session_state[stage_key] = None
