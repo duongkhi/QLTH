@@ -24,7 +24,7 @@ from docx_utils import extract_text_from_pdf_bytes, fix_tcvn3_text, extract_text
 from user_service import get_salary_profiles, load_auth_config, save_auth_config
 from skill_manager import run_skill, ensure_tao_bang_luong_thang_m20_skill
 from security import _strip_diacritics
-from config import DON_VI_CONG_TAC_VIEN, DON_VI_CONG_TAC_TONG, DON_VI_PHONG_DANH_SACH
+from config import DON_VI_CONG_TAC_VIEN, DON_VI_CONG_TAC_TONG, DON_VI_PHONG_DANH_SACH, UserContext
 
 SALARY_KEY = "salary_profiles"
 SALARY_OUTPUT_KEY = "salary_output"
