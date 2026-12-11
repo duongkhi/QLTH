@@ -20,6 +20,7 @@ from supabase_adapter import load_json_from_db, save_json_to_db
 from ai_client import call_ai_with_fallback
 from storage import load_user_profile, load_name_mapping
 from security import detect_name_from_data
+from ui.upload_common import _parse_json_from_ai
 
 SKILL_REGISTRY_KEY = "hermes_skills_registry"
 
@@ -210,6 +211,7 @@ STATISTICS_SKILL_CODE = '''
 def execute(args, ctx):
     """Thong ke bai bao khoa hoc tu truong bai_bao_cong_bo cua tung ho so (Skill Admin)."""
     from storage import load_json_from_db
+    from tool_registry import _dedupe_publication_rows
     import pandas as pd
     import io
 
@@ -345,6 +347,7 @@ def execute(args, ctx):
                 "Danh sach tac gia noi bo": "; ".join(pub.get("internal_authors", []) or []),
             })
 
+    rows = _dedupe_publication_rows(rows)
     rows.sort(key=lambda r: r["Nam"], reverse=True)
 
     total_unique = len(rows)
@@ -394,8 +397,13 @@ def execute(args, ctx):
 
 
 def ensure_statistics_skill() -> bool:
-    """Đăng ký Skill thống kê bài báo vào kho nếu chưa tồn tại."""
-    if skill_exists("thong_ke_bai_bao_khoa_hoc"):
+    """Đăng ký Skill thống kê bài báo và cập nhật mã mới nếu đã tồn tại."""
+    existing = get_skill("thong_ke_bai_bao_khoa_hoc")
+    if existing:
+        if existing.get("code") != STATISTICS_SKILL_CODE:
+            return update_skill(
+                "thong_ke_bai_bao_khoa_hoc", {"code": STATISTICS_SKILL_CODE}
+            )
         return True
     return create_skill(
         skill_name="thong_ke_bai_bao_khoa_hoc",
@@ -807,7 +815,15 @@ TAO_BANG_LUONG_THANG_CODE = '''def execute(args, ctx):
             # Neu o chua cong thuc (bat dau bang =) thi bo qua
             if isinstance(cell.value, str) and cell.value.strip().startswith("="):
                 continue
-            db_val = matched.get(name, "")
+            db_field = {
+                "Hệ số lương": "he_so_luong",
+                "Tiền lương": "tien_luong",
+                "Tổng cộng": "tong_cong",
+                "Phụ cấp": "phu_cap",
+                "PCCU": "phu_cap",
+                "PC LĐ": "pc_ld",
+            }.get(name, name)
+            db_val = matched.get(db_field, "")
             if db_val in (None, ""):
                 continue  # Database khong co gia tri -> de nguyen
             cell_str = str(cell.value).strip() if cell.value is not None else ""
@@ -839,8 +855,13 @@ TAO_BANG_LUONG_THANG_CODE = '''def execute(args, ctx):
 
 
 def ensure_tao_bang_luong_thang_m20_skill() -> bool:
-    """Dang ky Skill tao bang luong thang moi (Mau so 20, chay local) neu chua ton tai."""
-    if skill_exists("tao_bang_luong_thang_m20"):
+    """Đăng ký/cập nhật Skill tạo bảng lương M20."""
+    existing = get_skill("tao_bang_luong_thang_m20")
+    if existing:
+        if existing.get("code") != TAO_BANG_LUONG_THANG_CODE:
+            return update_skill(
+                "tao_bang_luong_thang_m20", {"code": TAO_BANG_LUONG_THANG_CODE}
+            )
         return True
     return create_skill(
         skill_name="tao_bang_luong_thang_m20",
@@ -862,6 +883,7 @@ def ensure_tao_bang_luong_thang_m20_skill() -> bool:
 QUAN_LY_TAI_LIEU_BIEN_DONG_CODE = '''def execute(args, ctx):
     """Quan ly tai lieu bien dong luong: quet thu muc bien_dong, phan tai boi Gemini, dong bo len Supabase."""
     from storage import load_json_from_db, save_json_to_db
+    from ui.upload_common import _parse_json_from_ai
     from datetime import datetime
     import os
     import glob
@@ -967,7 +989,7 @@ QUAN_LY_TAI_LIEU_BIEN_DONG_CODE = '''def execute(args, ctx):
                     resp = resp[3:]
                 if resp.endswith("```"):
                     resp = resp[:-3]
-                data = json.loads(resp)
+                data = _parse_json_from_ai(resp)
             except Exception as e:
                 errors.append(f"{fname}: loi giai ma JSON - {e}")
                 continue
@@ -986,8 +1008,8 @@ QUAN_LY_TAI_LIEU_BIEN_DONG_CODE = '''def execute(args, ctx):
                 errors.append(f"{fname}: khong tim thay can bo '{ho_ten}' trong du lieu luong")
                 continue
 
-            # Doc ho so cu
-            rec = load_json_from_db(matched_key) or {}
+            # Lấy đúng bản ghi trong salary_profiles, không đọc khóa hồ sơ cá nhân.
+            rec = dict(profiles.get(matched_key) or {})
             lich_su = rec.get("lich_su_bien_dong_luong", [])
             if not isinstance(lich_su, list):
                 lich_su = []
@@ -1013,23 +1035,16 @@ QUAN_LY_TAI_LIEU_BIEN_DONG_CODE = '''def execute(args, ctx):
             rec["lich_su_bien_dong_luong"] = lich_su
             rec["cap_nhat_luc"] = datetime.now().strftime("%d/%m/%Y %H:%M:%S")
 
-            # Luu len Supabase
-            ok = save_json_to_db(matched_key, rec)
-            if not ok:
-                errors.append(f"{fname}: khong luu duoc len Supabase")
-                continue
-
-            # Doi ten file va di chuyen sang luu tru
+            # Ghi vào object salary_profiles dùng chung; chỉ lưu/move sau khi mọi file đã xử lý.
+            profiles[matched_key] = rec
             ext = os.path.splitext(fname)[1]
             new_fname = f"{so_thu_tu}{ext}"
             dst_fpath = os.path.join(luu_tru_dir, new_fname)
-            # Neu file da ton tai, them so
             counter = 1
             while os.path.exists(dst_fpath):
                 new_fname = f"{so_thu_tu}_{counter}{ext}"
                 dst_fpath = os.path.join(luu_tru_dir, new_fname)
                 counter += 1
-            shutil.move(fpath, dst_fpath)
 
             processed.append({
                 "file_goc": fname,
@@ -1037,23 +1052,49 @@ QUAN_LY_TAI_LIEU_BIEN_DONG_CODE = '''def execute(args, ctx):
                 "can_bo": ho_ten,
                 "so_thu_tu": so_thu_tu,
                 "luu_supabase": True,
+                "_src": fpath,
+                "_dst": dst_fpath,
             })
 
         except Exception as e:
             errors.append(f"{fname}: loi - {e}")
 
+    moved = []
+    if processed:
+        if not save_json_to_db("salary_profiles", profiles):
+            return {
+                "error": "Khong luu duoc salary_profiles; chua di chuyen file nao.",
+                "processed": 0,
+                "chi_tiet": [],
+                "loai": errors[:10],
+            }
+        for item in processed:
+            src = item.pop("_src")
+            dst = item.pop("_dst")
+            try:
+                shutil.move(src, dst)
+                moved.append(item)
+            except Exception as e:
+                errors.append(f"{item['file_goc']}: da luu du lieu nhung khong di chuyen duoc file - {e}")
+
     return {
-        "message": f"Da xu ly {len(processed)} file tai lieu bien dong.",
-        "processed": len(processed),
-        "chi_tiet": processed,
+        "message": f"Da xu ly {len(moved)} file tai lieu bien dong.",
+        "processed": len(moved),
+        "chi_tiet": moved,
         "loai": errors[:10],
     }
 '''
 
 
 def ensure_quan_ly_tai_lieu_bien_dong_skill() -> bool:
-    """Dang ky Skill quan ly tai lieu bien dong luong neu chua ton tai."""
-    if skill_exists("quan_ly_tai_lieu_bien_dong"):
+    """Đăng ký/cập nhật Skill quản lý tài liệu biến động."""
+    existing = get_skill("quan_ly_tai_lieu_bien_dong")
+    if existing:
+        if existing.get("code") != QUAN_LY_TAI_LIEU_BIEN_DONG_CODE:
+            return update_skill(
+                "quan_ly_tai_lieu_bien_dong",
+                {"code": QUAN_LY_TAI_LIEU_BIEN_DONG_CODE},
+            )
         return True
     return create_skill(
         skill_name="quan_ly_tai_lieu_bien_dong",

@@ -83,6 +83,10 @@ def _clear_read_caches() -> None:
     except Exception:
         pass
     try:
+        load_json_from_db_strict.clear()
+    except Exception:
+        pass
+    try:
         list_all_keys.clear()
     except Exception:
         pass
@@ -99,6 +103,10 @@ def _clear_read_caches() -> None:
 # ============================================================
 # CRUD key-value
 # ============================================================
+class SupabaseReadError(RuntimeError):
+    """Lỗi đọc Supabase; khác với trường hợp khóa chưa tồn tại."""
+
+
 @st.cache_data(ttl=CACHE_TTL)
 def load_json_from_db(key: str) -> dict:
     if not key:
@@ -116,6 +124,31 @@ def load_json_from_db(key: str) -> dict:
         _notify(f"Lỗi đọc Supabase key='{key}'", e)
         st.error(f"Lỗi đọc dữ liệu từ Supabase key '{key}'")
         return {}
+
+
+@st.cache_data(ttl=CACHE_TTL)
+def load_json_from_db_strict(key: str) -> dict:
+    """Đọc dữ liệu và phát sinh lỗi rõ ràng khi truy vấn thất bại.
+
+    Chỉ trả về {} khi khóa thật sự chưa có bản ghi. Dùng cho các dữ liệu
+    không được phép ghi đè khi trạng thái đọc chưa chắc chắn, ví dụ auth_config.
+    """
+    if not key:
+        raise ValueError("Khóa dữ liệu không được để trống.")
+    try:
+        resp = (
+            get_supabase_client()
+            .table(TABLE)
+            .select("data")
+            .eq("key", key)
+            .execute()
+        )
+        return resp.data[0]["data"] if resp.data else {}
+    except Exception as e:
+        _notify(f"Lỗi đọc nghiêm ngặt Supabase key='{key}'", e)
+        raise SupabaseReadError(
+            f"Không đọc được dữ liệu bắt buộc từ Supabase: {key}"
+        ) from e
 
 
 def save_json_to_db(key: str, data: dict) -> bool:

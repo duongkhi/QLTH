@@ -18,6 +18,129 @@ import re as _re
 from config import UserContext
 
 
+# Helper dùng chung cho cả hai luồng Excel. Các hàm này phải ở phạm vi
+# module vì được gọi bởi các hàm render bên dưới.
+def _sheet_duoc_chon_new(ten_sheet: str) -> bool:
+    t = (ten_sheet or "").strip().lower()
+    if not t:
+        return False
+    return (
+        "luong bc-kb" in t
+        or "khac" in t
+        or "vlqt" in t
+        or "thuong xuyen" in t
+        or "thường xuyên" in t
+    )
+
+
+def _lay_ngay_thang_tu_dong_ky_new(ws):
+    for row in ws.iter_rows():
+        for cell in row:
+            if cell.value is None:
+                continue
+            match = _re.search(
+                r"ngày\s*(\d{1,2})\s*tháng\s*(\d{1,2})\s*năm\s*(\d{4})",
+                str(cell.value),
+                _re.IGNORECASE,
+            )
+            if match:
+                try:
+                    return int(match.group(2)), int(match.group(3))
+                except (TypeError, ValueError):
+                    continue
+    return None, None
+
+
+def _co_gia_tri_new(value) -> bool:
+    if value is None:
+        return False
+    text = str(value).strip()
+    return bool(text and text != "-" and text.lower() != "nan" and not text.startswith("="))
+
+
+def _chuoi_gia_tri_new(value) -> str:
+    return str(value).strip() if _co_gia_tri_new(value) else ""
+
+
+def _tim_key_boi_ten_email_new(data: dict, ten: str, email: str):
+    if not ten and not email:
+        return None
+    match_by_name = []
+    for key, rec in data.items():
+        ho_ten = str(rec.get("ho_va_ten", "")).strip()
+        if ten and ho_ten.casefold() == ten.strip().casefold():
+            match_by_name.append((key, rec))
+    if len(match_by_name) == 1:
+        return match_by_name[0][0]
+    if len(match_by_name) > 1 and email:
+        for key, rec in match_by_name:
+            if str(rec.get("email", "")).strip().casefold() == email.strip().casefold():
+                return key
+    if not match_by_name and email:
+        for key, rec in data.items():
+            if str(rec.get("email", "")).strip().casefold() == email.strip().casefold():
+                return key
+    return None
+
+
+TRUONG_THUONG_MOI = [
+    ("he_so_luong", "Hệ số lương"),
+    ("tien_luong", "Tiền lương"),
+    ("phu_cap", "Phụ cấp"),
+    ("pc_ld", "Hệ số phụ cấp LD"),
+    ("he_so_doc_hai", "Hệ số độc hại"),
+]
+TRUONG_DAC_BIET_MOI = [
+    ("truy_linh", "Truy lĩnh"),
+    ("truy_thu", "Truy thu"),
+]
+
+
+def _tim_cot_excel_new(ten_cot: str, cot_map: dict):
+    """Trả về (tên cột thật, chỉ số cột) theo cùng quy tắc đọc dữ liệu."""
+    target = (ten_cot or "").strip().lower()
+    for header, column_index in cot_map.items():
+        if target in header or header in target:
+            return header, column_index
+    return ten_cot, None
+
+
+def _merge_salary_item_changes(original: dict, edited: dict) -> dict:
+    """Giữ toàn bộ trường cũ, chỉ thay các trường có trong form chỉnh sửa."""
+    result = dict(original)
+    for key in (
+        "nam", "thang", "ngay_hieu_luc", "quyet_dinh_so", "bac_luong",
+        "he_so_luong", "luong_co_ban", "pc_ld", "tien_luong", "phu_cap",
+        "tong_cong", "ghi_chu", "ly_do_bien_dong",
+    ):
+        if key in edited:
+            result[key] = str(edited.get(key, "") or "")
+    return result
+
+
+def _apply_excel_changes(file_bytes: bytes, thay_doi: list):
+    """Ghi thay đổi theo đúng (sheet, dòng, cột) đã lưu khi phân tích."""
+    from openpyxl.styles import Font
+
+    workbook = load_workbook(io.BytesIO(file_bytes))
+    red_font = Font(color="FF0000", bold=True)
+    applied = 0
+    missed = 0
+    for item in thay_doi:
+        for change in item.get("changes", []):
+            sheet_name = change.get("sheet_name")
+            row_idx = change.get("row_idx")
+            col_idx = change.get("excel_col_idx")
+            if not sheet_name or not row_idx or not col_idx or sheet_name not in workbook.sheetnames:
+                missed += 1
+                continue
+            cell = workbook[sheet_name].cell(row=int(row_idx), column=int(col_idx))
+            cell.value = change.get("gia_tri_moi", "")
+            cell.font = red_font
+            applied += 1
+    return workbook, applied, missed
+
+
 def render_overview(ctx: UserContext):
     """Hiển thị tab Tổng hợp lương tháng."""
     st.markdown("### 📊 Tổng hợp lương tháng")
@@ -379,21 +502,7 @@ def render_overview(ctx: UserContext):
                     with s_cols[0]:
                         if st.button("💾 Lưu", key=f"salary_th_save_item_{view_uid}_{idx}", type="primary", width='stretch'):
                             tmp = st.session_state[tmp_key]
-                            moi = {
-                                "nam": str(tmp.get("nam", "") or ""),
-                                "thang": str(tmp.get("thang", "") or ""),
-                                "ngay_hieu_luc": str(tmp.get("ngay_hieu_luc", "") or ""),
-                                "quyet_dinh_so": str(tmp.get("quyet_dinh_so", "") or ""),
-                                "bac_luong": str(tmp.get("bac_luong", "") or ""),
-                                "he_so_luong": str(tmp.get("he_so_luong", "") or ""),
-                                "luong_co_ban": str(tmp.get("luong_co_ban", "") or ""),
-                                "pc_ld": str(tmp.get("pc_ld", "") or ""),
-                                "tien_luong": str(tmp.get("tien_luong", "") or ""),
-                                "phu_cap": str(tmp.get("phu_cap", "") or ""),
-                                "tong_cong": str(tmp.get("tong_cong", "") or ""),
-                                "ghi_chu": str(tmp.get("ghi_chu", "") or ""),
-                                "ly_do_bien_dong": str(tmp.get("ly_do_bien_dong", "") or ""),
-                            }
+                            moi = _merge_salary_item_changes(item, tmp)
                             replaced = False
                             for i_orig, orig in enumerate(rec["lich_su_bien_dong_luong"]):
                                 if (str(orig.get("nam", "")) == str(item.get("nam", "")) and
@@ -687,7 +796,7 @@ def render_overview(ctx: UserContext):
         ("he_so_doc_hai", "Hệ số độc hại"),
     ]
     TRUONG_DAC_BIET_MOI = [
-        ("truy_lĩnh", "Truy lĩnh"),
+        ("truy_linh", "Truy lĩnh"),
         ("truy_thu", "Truy thu"),
     ]
 
@@ -695,13 +804,13 @@ def render_overview(ctx: UserContext):
         t = (ten_sheet or "").strip().lower()
         mapping = {}
         if "luong bc-kb" in t:
-            mapping = {"hệ số lương": "he_so_luong", "tiền lương": "tien_luong", "phụ cấp": "phu_cap", "hệ số phụ cấp ld": "pc_ld", "hệ số độc hại": "he_so_doc_hai", "truy lĩnh": "truy_lĩnh", "truy thu": "truy_thu"}
+            mapping = {"hệ số lương": "he_so_luong", "tiền lương": "tien_luong", "phụ cấp": "phu_cap", "hệ số phụ cấp ld": "pc_ld", "hệ số độc hại": "he_so_doc_hai", "truy lĩnh": "truy_linh", "truy thu": "truy_thu"}
         elif "khac" in t:
-            mapping = {"hệ số": "he_so_luong", "tiền lương": "tien_luong", "phụ cấp": "phu_cap", "hệ số phụ cấp ld": "pc_ld", "hệ số độc hại": "he_so_doc_hai", "truy lĩnh": "truy_lĩnh", "truy thu": "truy_thu"}
+            mapping = {"hệ số": "he_so_luong", "tiền lương": "tien_luong", "phụ cấp": "phu_cap", "hệ số phụ cấp ld": "pc_ld", "hệ số độc hại": "he_so_doc_hai", "truy lĩnh": "truy_linh", "truy thu": "truy_thu"}
         elif "vlqt" in t:
-            mapping = {"hệ số": "he_so_luong", "tiền lương": "tien_luong", "phụ cấp": "phu_cap", "hệ số phụ cấp ld": "pc_ld", "hệ số độc hại": "he_so_doc_hai", "truy lĩnh": "truy_lĩnh", "truy thu": "truy_thu"}
+            mapping = {"hệ số": "he_so_luong", "tiền lương": "tien_luong", "phụ cấp": "phu_cap", "hệ số phụ cấp ld": "pc_ld", "hệ số độc hại": "he_so_doc_hai", "truy lĩnh": "truy_linh", "truy thu": "truy_thu"}
         elif "thuong xuyen" in t or "thường xuyên" in t:
-            mapping = {"hệ số lương": "he_so_luong", "tiền lương": "tien_luong", "phụ cấp": "phu_cap", "hệ số phụ cấp ld": "pc_ld", "hệ số độc hại": "he_so_doc_hai", "truy lĩnh": "truy_lĩnh", "truy thu": "truy_thu"}
+            mapping = {"hệ số lương": "he_so_luong", "tiền lương": "tien_luong", "phụ cấp": "phu_cap", "hệ số phụ cấp ld": "pc_ld", "hệ số độc hại": "he_so_doc_hai", "truy lĩnh": "truy_linh", "truy thu": "truy_thu"}
         return mapping
 
 # =========================================================
@@ -713,7 +822,7 @@ def _render_create_new_table(ctx: UserContext, data: dict):
 
     up_cols2 = st.columns([2, 1, 1])
     with up_cols2[0]:
-        up_file_new = st.file_uploader("Tải file bảng lương tháng trước (.xlsx, .xls)", type=["xlsx", "xls"], key="salary_new_upload_prev")
+        up_file_new = st.file_uploader("Tải file bảng lương tháng trước (.xlsx)", type=["xlsx"], key="salary_new_upload_prev")
     with up_cols2[1]:
         new_thang = st.selectbox("Tháng mới", options=list(range(1, 13)), index=datetime.now().month - 1, key="salary_new_thang")
     with up_cols2[2]:
@@ -785,6 +894,8 @@ def _render_create_new_table(ctx: UserContext, data: dict):
                 else:
                     thang_dung = int(new_thang)
                     nam_dung = int(new_nam)
+                st.session_state["salary_new_thang"] = thang_dung
+                st.session_state["salary_new_nam"] = nam_dung
 
                 cot_map = {}
                 header_row = None
@@ -842,18 +953,17 @@ def _render_create_new_table(ctx: UserContext, data: dict):
 
                     row_changes = []
                     for db_name in TRUONG_THUONG_MOI + TRUONG_DAC_BIET_MOI:
-                        field_name = db_name[0]
+                        field_name, field_label = db_name
                         val_excel = gia_tri_moi.get(field_name, "")
                         val_db = str(entry.get(field_name, "") or "").strip()
                         if str(val_excel).strip() != val_db:
-                            excel_col_name = ""
-                            for ec, dn in cot_map.items():
-                                if dn == field_name:
-                                    excel_col_name = ec
-                                    break
+                            excel_header, excel_col_idx = _tim_cot_excel_new(field_label, cot_map)
                             row_changes.append({
                                 "truong": field_name,
-                                "ten_cot": excel_col_name or field_name,
+                                "ten_cot": excel_header or field_label,
+                                "excel_col_idx": excel_col_idx,
+                                "row_idx": r,
+                                "sheet_name": s,
                                 "gia_tri_cu": str(val_excel).strip(),
                                 "gia_tri_moi": val_db,
                             })
@@ -900,85 +1010,30 @@ def _render_create_new_table(ctx: UserContext, data: dict):
 
         if thay_doi_new:
             if st.button("⬇️ Tải file Excel mới (ô thay đổi màu đỏ)", key="btn_new_tai_file", type="primary", width='stretch'):
-                import openpyxl
-                from openpyxl.styles import Font
                 from io import BytesIO
 
                 file_bytes = st.session_state.get("salary_new_file_bytes")
                 file_name = st.session_state.get("salary_new_file_name", "bang_luong.xlsx")
+                if not file_bytes:
+                    st.error("Không tìm thấy nội dung file Excel gốc để tạo bản mới.")
+                    return
+                wb, applied_count, missed_count = _apply_excel_changes(
+                    file_bytes, thay_doi_new
+                )
+                if missed_count:
+                    st.warning(f"⚠️ Có {missed_count} thay đổi không xác định được ô Excel nên chưa được ghi.")
 
-                wb = openpyxl.load_workbook(io.BytesIO(file_bytes))
-                red_font = Font(color="FF0000", bold=True)
+                bio = BytesIO()
+                wb.save(bio)
+                bio.seek(0)
 
-                ws = None
-                for sheet_name in wb.sheetnames:
-                    s = wb[sheet_name]
-                    for r in range(1, min(20, s.max_row) + 1):
-                        for c in range(1, min(10, s.max_column) + 1):
-                            cell = s.cell(row=r, column=c)
-                            if cell.value and "Họ và tên" in str(cell.value):
-                                ws = s
-                                break
-                        if ws:
-                            break
-
-                if ws:
-                    header_row = None
-                    for r in range(1, min(20, ws.max_row) + 1):
-                        for c in range(1, min(10, ws.max_column) + 1):
-                            cell = ws.cell(row=r, column=c)
-                            if cell.value and "Họ và tên" in str(cell.value):
-                                header_row = r
-                                break
-                        if header_row:
-                            break
-
-                    if header_row:
-                        col_index = {}
-                        for c in range(1, ws.max_column + 1):
-                            val = ws.cell(row=header_row, column=c).value
-                            if val:
-                                col_index[str(val).strip().lower()] = c
-
-                        for t in thay_doi_new:
-                            ten = t["hoten"]
-                            email = t["email"]
-                            target_row = None
-                            for r in range(header_row + 1, ws.max_row + 1):
-                                if "họ và tên" not in col_index:
-                                    continue
-                                cell_ten = ws.cell(row=r, column=col_index["họ và tên"])
-                                val_ten = str(cell_ten.value or "").strip()
-                                if val_ten.lower() == ten.lower():
-                                    if email and "email" in col_index:
-                                        cell_email = ws.cell(row=r, column=col_index["email"])
-                                        if str(cell_email.value or "").strip().lower() == email.lower():
-                                            target_row = r
-                                            break
-                                    else:
-                                        target_row = r
-                                        break
-
-                            if target_row:
-                                for ch in t["changes"]:
-                                    excel_col = ch["ten_cot"]
-                                    col_idx = col_index.get(excel_col.strip().lower())
-                                    if col_idx:
-                                        cell = ws.cell(row=target_row, column=col_idx)
-                                        cell.value = ch["gia_tri_moi"]
-                                        cell.font = red_font
-
-                    bio = BytesIO()
-                    wb.save(bio)
-                    bio.seek(0)
-
-                    st.download_button(
-                        label="⬇️ Tải file Excel bảng lương tháng mới",
-                        data=bio.getvalue(),
-                        file_name=f"bang_luong_{new_thang:02d}_{new_nam}.xlsx",
-                        mime="application/vnd.openxmlformats-officedocument.spreadsheetml",
-                        key="btn_new_download",
-                    )
+                st.download_button(
+                    label="⬇️ Tải file Excel bảng lương tháng mới",
+                    data=bio.getvalue(),
+                    file_name=f"bang_luong_{int(st.session_state.get('salary_new_thang', new_thang)):02d}_{st.session_state.get('salary_new_nam', new_nam)}.xlsx",
+                    mime="application/vnd.openxmlformats-officedocument.spreadsheetml",
+                    key="btn_new_download",
+                )
 
 # =========================================================
 # NẠP BẢNG LƯƠNG THÁNG TỪ EXCEL (đặt cuối vì ít dùng)
@@ -990,7 +1045,7 @@ def _render_nap_bang_luong_thang(ctx: UserContext, data: dict):
 
     up_cols = st.columns([2, 1, 1])
     with up_cols[0]:
-        up_file = st.file_uploader("Chọn file Excel (.xlsx, .xls)", type=["xlsx", "xls"], key="salary_month_upload")
+        up_file = st.file_uploader("Chọn file Excel (.xlsx)", type=["xlsx"], key="salary_month_upload")
     with up_cols[1]:
         up_thang = st.selectbox("Tháng", options=list(range(1, 13)), index=datetime.now().month - 1, key="salary_month_thang")
     with up_cols[2]:
@@ -1062,6 +1117,8 @@ def _render_nap_bang_luong_thang(ctx: UserContext, data: dict):
                 else:
                     thang_dung = int(up_thang)
                     nam_dung = int(up_nam)
+                st.session_state["salary_nap_thang"] = thang_dung
+                st.session_state["salary_nap_nam"] = nam_dung
 
                 cot_map = {}
                 header_row = None
@@ -1119,18 +1176,17 @@ def _render_nap_bang_luong_thang(ctx: UserContext, data: dict):
 
                     row_changes = []
                     for db_name in TRUONG_THUONG_MOI + TRUONG_DAC_BIET_MOI:
-                        field_name = db_name[0]
+                        field_name, field_label = db_name
                         val_excel = gia_tri_moi.get(field_name, "")
                         val_db = str(entry.get(field_name, "") or "").strip()
                         if str(val_excel).strip() != val_db:
-                            excel_col_name = ""
-                            for ec, dn in cot_map.items():
-                                if dn == field_name:
-                                    excel_col_name = ec
-                                    break
+                            excel_header, excel_col_idx = _tim_cot_excel_new(field_label, cot_map)
                             row_changes.append({
                                 "truong": field_name,
-                                "ten_cot": excel_col_name or field_name,
+                                "ten_cot": excel_header or field_label,
+                                "excel_col_idx": excel_col_idx,
+                                "row_idx": r,
+                                "sheet_name": s,
                                 "gia_tri_cu": str(val_excel).strip(),
                                 "gia_tri_moi": val_db,
                             })
@@ -1147,8 +1203,6 @@ def _render_nap_bang_luong_thang(ctx: UserContext, data: dict):
             st.session_state["salary_nap_khong_tim_thay"] = khong_tim_thay
             st.session_state["salary_nap_file_bytes"] = up_file.getvalue()
             st.session_state["salary_nap_file_name"] = up_file.name
-            st.session_state["salary_nap_thang"] = up_thang
-            st.session_state["salary_nap_nam"] = up_nam
 
     thay_doi = st.session_state.get("salary_nap_thay_doi", [])
     khong_tim_thay = st.session_state.get("salary_nap_khong_tim_thay", [])

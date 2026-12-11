@@ -98,9 +98,44 @@ def _render_logged_in_actions(ctx: UserContext):
         st.session_state.logged_in = False
         st.session_state.username = ""
         st.session_state["_prev_logged_user"] = ""
-        st.session_state.view_mode = "public_profile"
+        st.session_state.view_mode = "institute_home"
         st.session_state.show_login_panel = False
+        # Xóa dữ liệu nhạy cảm để tài khoản sau không dùng lại được.
+        for _key in (
+            "chat_history", "finance_chat", "_pending_profile_update",
+            "upload_stage", "upload_extracted", "upload_detected_name",
+            "upload_detected_dob", "salary_last_search", "salary_email_preview",
+            "_run_skill_name", "_run_skill_description",
+        ):
+            st.session_state.pop(_key, None)
+        st.session_state.chat_history = []
+        st.session_state.finance_chat = []
         clear_local_session()
+        st.rerun()
+
+
+def _render_explore_navigation():
+    """Điều hướng công khai dùng chung cho Guest và người đã đăng nhập."""
+    current_mode = st.session_state.get("view_mode", "institute_home")
+    if st.button(
+        "🏛️ Trang giới thiệu",
+        key="nav_institute_home",
+        type="primary" if current_mode == "institute_home" else "secondary",
+        width="stretch",
+    ):
+        st.session_state.view_mode = "institute_home"
+        st.rerun()
+
+    if st.button(
+        "👤 Hồ sơ cán bộ",
+        key="nav_public_profile",
+        type="primary" if current_mode == "public_profile" else "secondary",
+        width="stretch",
+    ):
+        if not st.session_state.get("viewing_profile"):
+            profiles = st.session_state.get("all_profiles_cache", [])
+            st.session_state.viewing_profile = profiles[0] if profiles else ""
+        st.session_state.view_mode = "public_profile"
         st.rerun()
 
 
@@ -199,7 +234,16 @@ def render_sidebar(ctx: UserContext):
     st.markdown('<hr class="sb-divider">', unsafe_allow_html=True)
 
     # =========================================================
-    # 2. CÔNG CỦ QUẢN TRỊ (hiển thị theo quyền của từng user)
+    # 2. KHÁM PHÁ (công khai cho mọi vai trò)
+    # =========================================================
+    st.markdown('<div class="sb-section">', unsafe_allow_html=True)
+    st.markdown('<div class="sb-section-title">🧭 Khám phá</div>', unsafe_allow_html=True)
+    _render_explore_navigation()
+    st.markdown('</div>', unsafe_allow_html=True)
+    st.markdown('<hr class="sb-divider">', unsafe_allow_html=True)
+
+    # =========================================================
+    # 3. CÔNG CỦ QUẢN TRỊ (hiển thị theo quyền của từng user)
     # =========================================================
     if is_logged_in:
         # Tất cả người dùng đã đăng nhập đều thấy nhóm công cụ quản trị

@@ -5,7 +5,7 @@ import streamlit as st
 from google.genai import types
 
 from config import MODELS_TO_TRY
-from ai_client import get_client
+from ai_client import get_gemini_client
 
 
 def _extract_text_from_page(page):
@@ -35,9 +35,9 @@ def extract_chunk_from_pdf(pdf_path, start_page=0, max_pages_per_run=10):
     - PDF có text (kể cả text ẩn) → gửi text cho Gemini theo cấu hình model nhẹ.
     - PDF scan ảnh thuần → gửi PDF cho Gemini Vision OCR theo cấu hình model chính.
     """
-    client = get_client()
+    client = get_gemini_client()
     if not client:
-        return 0, 0, [], 0, "❌ Chưa cấu hình API Key."
+        return 0, 0, [], 0, "❌ Chưa cấu hình GEMINI_API_KEY."
 
     if not os.path.exists(pdf_path):
         return 0, 0, [], 0, f"❌ File không tồn tại: {pdf_path}"

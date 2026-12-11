@@ -9,7 +9,8 @@ from storage import get_all_existing_profiles, load_json_from_db, save_json_to_d
 from security import hash_password, detect_name_from_data
 from profile_service import sync_publications_index, merge_and_save
 from docx_utils import extract_profile_document, smart_truncate, ScannedPdfError
-from ai_client import call_model_json, get_client
+from ai_client import call_model_json, has_gemini_api_key, generate_gemini_text_real
+from ui.upload_common import _parse_json_from_ai
 
 
 def _extract_name_from_extracted(extracted: dict) -> str | None:
@@ -27,6 +28,11 @@ def _normalize_name(s: str | None) -> str:
     if not s:
         return ""
     return str(s).strip().lower()
+
+
+def _default_public_fields_for_new_profile(data: dict) -> list[str]:
+    """Hồ sơ mới chỉ công khai họ tên, mọi trường khác mặc định riêng tư."""
+    return ["ho_va_ten"] if data.get("ho_va_ten") else []
 
 
 def _render_upload_section(
@@ -60,7 +66,7 @@ def _render_upload_section(
 
     # Stage processing: đọc file + gọi AI trích xuất
     if st.session_state.get(stage_key) == "processing":
-        if not get_client():
+        if not has_gemini_api_key():
             st.error("⚠️ Chưa cấu hình GEMINI_API_KEY. Không thể trích xuất từ file.")
             st.session_state[stage_key] = None
             return None
@@ -84,8 +90,12 @@ def _render_upload_section(
                 "(mỗi phần tử là dict {\\\"ten_de_tai\\\", \\\"ma_so\\\", \\\"vai_tro\\\", \\\"thoi_gian\\\", \\\"trang_thai\\\"}).\\n\\n"
                 f'Văn bản:\\n\\"\\"\\"{raw}\\"\\"\\"'
             )
-            jt = call_model_json(prompt, prog, 40, 95, label="🤖 Đang phân tích CV")
-            extracted = json.loads(jt)
+            jt, model_name = generate_gemini_text_real(prompt)
+            if not jt:
+                st.error("❌ Không trích xuất được thông tin từ file qua Gemini.")
+                st.session_state[stage_key] = None
+                return None
+            extracted = _parse_json_from_ai(jt)
             prog.progress(100, text="✅ Hoàn tất trích xuất")
 
             st.session_state[f"{key_prefix}_extracted"] = extracted
@@ -174,7 +184,9 @@ def _render_skill_distribution(ctx: UserContext, uname: str, urec: dict):
     - Khi bấm Lưu: kiểm tra trạng thái thực tế để đồng bộ nhãn nút cho lần sau.
     """
     from skill_manager import (
-        get_user_skill_tree, add_skill_to_user_tree, remove_skill_from_user_tree,
+        get_user_skill_tree, get_skill_tree_config, load_skills_registry,
+        add_skill_to_user_tree, remove_skill_from_user_tree,
+        add_allowed_user, remove_allowed_user,
     )
     from config import SKILL_GROUPS
     from skills.groups.accounting import SKILL_LIST as ACCT_SKILLS
@@ -232,32 +244,52 @@ def _render_skill_distribution(ctx: UserContext, uname: str, urec: dict):
         c_save, c_info = st.columns([1, 3])
         with c_save:
             if st.button("💾 Lưu phân bố skill", key=f"save_skills_{uname}", type="primary", width='stretch'):
-                # Áp dụng toàn bộ thay đổi vào Supabase
+                failures = []
+                tree_config = get_skill_tree_config(uname)
+                tree_names = {
+                    sn for names in tree_config.values() for sn in names
+                }
+                registry = load_skills_registry()
                 for sn, want_on in desired.items():
-                    # Tìm nhóm của skill
                     target_group = None
                     for gkey2, skills in group_map.items():
                         if any(s["name"] == sn for s in skills):
                             target_group = gkey2
                             break
-                    if want_on and sn not in enabled_names:
-                        add_skill_to_user_tree(uname, sn, folder=target_group or "Khác")
-                    elif (not want_on) and sn in enabled_names:
-                        remove_skill_from_user_tree(uname, sn)
-                # Refresh desired từ Supabase sau khi lưu
+                    try:
+                        allowed = registry.get(sn, {}).get("allowed_users", [])
+                        if want_on:
+                            if sn not in tree_names and not add_skill_to_user_tree(
+                                uname, sn, folder=target_group or "Khác"
+                            ):
+                                failures.append(f"{sn}: không thêm được vào cây Skill")
+                            if uname not in allowed and not add_allowed_user(sn, uname):
+                                failures.append(f"{sn}: không cấp được quyền chạy")
+                        else:
+                            if sn in tree_names and not remove_skill_from_user_tree(uname, sn):
+                                failures.append(f"{sn}: không xóa được khỏi cây Skill")
+                            if uname in allowed and not remove_allowed_user(sn, uname):
+                                failures.append(f"{sn}: không thu hồi được quyền chạy")
+                    except Exception as exc:
+                        failures.append(f"{sn}: {exc}")
+
+                # Đọc lại sau khi lưu để giao diện phản ánh dữ liệu thực tế.
                 user_tree = get_user_skill_tree(uname)
-                enabled_names = set()
-                for g in user_tree:
-                    for s in g.get("skills", []):
-                        enabled_names.add(s["name"])
+                enabled_names = {
+                    s["name"]
+                    for g in user_tree
+                    for s in g.get("skills", [])
+                }
                 st.session_state[desired_key] = {
                     sn: (sn in enabled_names)
                     for gkey2, skills in group_map.items()
                     for s in skills
                     for sn in [s["name"]]
                 }
-                # Đồng bộ lại trạng thái nút Chọn hết/Bỏ chọn hết theo tình trạng thực tế
-                st.success("✅ Đã lưu phân bố skill.")
+                if failures:
+                    st.error("Một số quyền chưa được lưu: " + " | ".join(failures))
+                    return
+                st.success("✅ Đã lưu phân bố skill và quyền chạy.")
                 st.rerun()
         with c_info:
             st.caption("Có thay đổi sẽ hiện nút Lưu ngay bên trái." if any_changed else "Chưa có thay đổi nào.")
@@ -419,11 +451,10 @@ def render_user_admin_page(ctx: UserContext):
                                 if not new_fullname and uploaded_extracted.get("ho_va_ten"):
                                     prof_data["ho_va_ten"] = uploaded_extracted["ho_va_ten"]
                                 pub = set(prof_data.get("_public_fields", []))
-                                for f in ["ho_va_ten", "don_vi_cong_tac_phong", "email", "chuc_vu", "hoc_ham", "hoc_vi", "ngay_sinh"]:
-                                    if f in prof_data:
-                                        pub.add(f)
                                 prof_data["_public_fields"] = list(pub)
-                                save_user_profile(prof_val, prof_data)
+                                if not save_user_profile(prof_val, prof_data):
+                                    st.error(f"Tài khoản đã tạo nhưng không lưu được hồ sơ '{prof_val}'.")
+                                    return
                             else:
                                 # Nếu chưa có profile, tạo profile mới từ dữ liệu upload
                                 new_prof_data = {k: v for k, v in uploaded_extracted.items() if k not in ("mat_khau_moi",)}
@@ -433,12 +464,14 @@ def render_user_admin_page(ctx: UserContext):
                                     new_prof_data["don_vi_cong_tac_phong"] = new_donvi
                                 if new_email:
                                     new_prof_data["email"] = new_email
-                                pub = set()
-                                for f in ["ho_va_ten", "don_vi_cong_tac_phong", "email", "chuc_vu", "hoc_ham", "hoc_vi", "ngay_sinh"]:
-                                    if f in new_prof_data:
-                                        pub.add(f)
-                                new_prof_data["_public_fields"] = list(pub)
-                                save_user_profile(new_u, new_prof_data)
+                                # Chỉ họ tên là thông tin nhận diện tối thiểu;
+                                # các trường khác phải được bật Public chủ động.
+                                new_prof_data["_public_fields"] = (
+                                    _default_public_fields_for_new_profile(new_prof_data)
+                                )
+                                if not save_user_profile(new_u, new_prof_data):
+                                    st.error(f"Tài khoản đã tạo nhưng không lưu được hồ sơ '{new_u}'.")
+                                    return
                                 prof_val = new_u
 
                         # Cập nhật thông tin cá nhân từ form nhập tay (nếu có own_profile)
@@ -451,11 +484,10 @@ def render_user_admin_page(ctx: UserContext):
                             if new_email:
                                 prof_data["email"] = new_email
                             pub = set(prof_data.get("_public_fields", []))
-                            for f in ["ho_va_ten", "don_vi_cong_tac_phong", "email"]:
-                                if f in prof_data:
-                                    pub.add(f)
                             prof_data["_public_fields"] = list(pub)
-                            save_user_profile(prof_val, prof_data)
+                            if not save_user_profile(prof_val, prof_data):
+                                st.error(f"Tài khoản đã tạo nhưng không lưu được hồ sơ '{prof_val}'.")
+                                return
                         st.success(msg2)
                         # Xóa trạng thái tạm và đóng form tạo mới
                         st.session_state.pop(temp_new_key, None)
@@ -494,6 +526,7 @@ def render_user_admin_page(ctx: UserContext):
                 filtered_users[uname] = urec
     else:
         filtered_users = {k: v for k, v in users.items() if v.get("role") != "admin"}
+    display_users = {}
     if not filtered_users:
         st.info("Không tìm thấy tài khoản nào khớp với từ khóa tìm kiếm.")
     else:
@@ -680,22 +713,31 @@ def render_user_admin_page(ctx: UserContext):
                         uname, new_role, new_prof_to_save, tools_to_save,
                     )
                     if ok:
-                        # Cập nhật thông tin chi tiết vào hồ sơ
+                        # Ghi vào đúng hồ sơ vừa được chọn liên kết, không
+                        # mặc định ghi vào hồ sơ cũ.
+                        target_profile_key = new_prof_to_save or profile_key
+                        profile_to_save = load_user_profile(target_profile_key) or {}
                         prof_updates = {}
                         for field, val in edit_values.items():
                             if field == "mat_khau_moi":
                                 if val:
-                                    admin_reset_password(uname, val)
-                            elif val:
+                                    pw_ok, pw_msg = admin_reset_password(uname, val)
+                                    if not pw_ok:
+                                        st.error(pw_msg)
+                                        return
+                            elif field != "role" and val:
                                 prof_updates[field] = val.strip()
                         if prof_updates:
                             for field, val in prof_updates.items():
-                                prof_data[field] = val
-                            pub = set(prof_data.get("_public_fields", []))
-                            for field in prof_updates:
-                                pub.add(field)
-                            prof_data["_public_fields"] = list(pub)
-                            save_user_profile(profile_key, prof_data)
+                                profile_to_save[field] = val
+                            # Trường mới giữ nguyên trạng thái Public hiện có;
+                            # không tự công khai toàn bộ nội dung CV.
+                            if not save_user_profile(target_profile_key, profile_to_save):
+                                st.error(
+                                    f"Quyền đã được lưu nhưng không cập nhật được hồ sơ "
+                                    f"'{target_profile_key}'. Vui lòng thử lại."
+                                )
+                                return
                         st.success(msg)
                         st.session_state.pop(f"edit_upload_stage_{uname}", None)
                         st.session_state.pop(f"edit_upload_{uname}_bytes", None)

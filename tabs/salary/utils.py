@@ -4,6 +4,7 @@
 import streamlit as st
 import json
 import io
+import os
 import base64
 import smtplib
 from email.mime.text import MIMEText
@@ -19,12 +20,13 @@ except Exception:
     _GEMINI_VISION_AVAILABLE = False
 
 from storage import load_json_from_db, save_json_to_db, load_user_profile, save_user_profile
-from ai_client import generate_gemini_text_real, get_client
+from ai_client import generate_gemini_text_real, has_gemini_api_key
 from docx_utils import extract_text_from_pdf_bytes, fix_tcvn3_text, extract_text_from_docx
 from user_service import get_salary_profiles, load_auth_config, save_auth_config
 from skill_manager import run_skill, ensure_tao_bang_luong_thang_m20_skill
 from security import _strip_diacritics
 from config import DON_VI_CONG_TAC_VIEN, DON_VI_CONG_TAC_TONG, DON_VI_PHONG_DANH_SACH, UserContext
+from ui.upload_common import _parse_json_from_ai
 
 SALARY_KEY = "salary_profiles"
 SALARY_OUTPUT_KEY = "salary_output"
@@ -159,14 +161,24 @@ def _find_users_by_name(q: str, users_with_salary: dict) -> list:
 
 
 def _load_smtp_config() -> dict:
-    cfg = load_json_from_db("smtp_config") or {}
-    if not isinstance(cfg, dict):
-        cfg = {}
-    return cfg
+    """Chỉ đọc SMTP từ secrets, không đọc mật khẩu trong app_data."""
+    try:
+        return {
+            "smtp_server": st.secrets.get("SMTP_SERVER", ""),
+            "smtp_port": st.secrets.get("SMTP_PORT", 587),
+            "smtp_user": st.secrets.get("SMTP_USER", ""),
+            "smtp_password": st.secrets.get("SMTP_PASSWORD", ""),
+            "smtp_from": st.secrets.get(
+                "SMTP_FROM", st.secrets.get("SMTP_USER", "")
+            ),
+        }
+    except Exception:
+        return {}
 
 
 def _save_smtp_config(cfg: dict) -> bool:
-    return save_json_to_db("smtp_config", cfg)
+    """Không ghi bí mật SMTP vào app_data; cấu hình phải nằm trong secrets."""
+    return False
 
 
 def _send_salary_email(to_email: str, subject: str, body: str) -> bool:
@@ -174,45 +186,38 @@ def _send_salary_email(to_email: str, subject: str, body: str) -> bool:
     smtp_server = cfg.get("smtp_server", "")
     try:
         smtp_port = int(cfg.get("smtp_port", 587) or 587)
-    except Exception:
+    except (TypeError, ValueError):
         smtp_port = 587
     smtp_user = cfg.get("smtp_user", "")
     smtp_password = cfg.get("smtp_password", "")
     smtp_from = cfg.get("smtp_from", smtp_user)
-    if not smtp_server:
-        try:
-            smtp_server = st.secrets.get("SMTP_SERVER", "")
-            smtp_port = int(st.secrets.get("SMTP_PORT", 587))
-            smtp_user = st.secrets.get("SMTP_USER", "")
-            smtp_password = st.secrets.get("SMTP_PASSWORD", "")
-            smtp_from = st.secrets.get("SMTP_FROM", smtp_user)
-        except Exception:
-            pass
-    if smtp_server and smtp_user and smtp_password:
-        try:
-            msg = MIMEMultipart()
-            msg["From"] = smtp_from
-            msg["To"] = to_email
-            msg["Subject"] = subject
-            msg.attach(MIMEText(body, "plain", "utf-8"))
-            server = smtplib.SMTP(smtp_server, smtp_port, timeout=30)
-            server.starttls()
-            server.login(smtp_user, smtp_password)
-            server.send_message(msg)
-            server.quit()
-            print(f"[Email] Da gui den {to_email}: {subject}")
-            return True
-        except Exception as e:
-            print(f"[Email] Loi gui den {to_email}: {e}")
-            return False
-    else:
+
+    if not (smtp_server and smtp_user and smtp_password):
+        # Preview chỉ phục vụ kiểm tra nội dung, tuyệt đối không được tính
+        # là một email đã gửi thành công.
         print("=" * 60)
-        print(f"[EMAIL PREVIEW] To: {to_email}")
-        print(f"[EMAIL PREVIEW] Subject: {subject}")
+        print(f"[EMAIL PREVIEW - CHUA GUI] To: {to_email}")
+        print(f"[EMAIL PREVIEW - CHUA GUI] Subject: {subject}")
         print("-" * 60)
         print(body)
         print("=" * 60)
+        return False
+
+    try:
+        msg = MIMEMultipart()
+        msg["From"] = smtp_from
+        msg["To"] = to_email
+        msg["Subject"] = subject
+        msg.attach(MIMEText(body, "plain", "utf-8"))
+        with smtplib.SMTP(smtp_server, smtp_port, timeout=30) as server:
+            server.starttls()
+            server.login(smtp_user, smtp_password)
+            server.send_message(msg)
+        print(f"[Email] Da gui den {to_email}: {subject}")
         return True
+    except Exception as e:
+        print(f"[Email] Loi gui den {to_email}: {e}")
+        return False
 
 
 def _fmt_num(val) -> str:
@@ -276,7 +281,8 @@ Tại đây là thông báo chi tiết tiền lương tháng {thang}/{nam} của
 """
 
     # ---------- LOAI BIEN CHE: bang 13 muc giong mau ----------
-    if nguon_luong == "Bien che":
+    nguon_luong_norm = _strip_diacritics(str(nguon_luong or "")).lower().strip()
+    if nguon_luong_norm == "bien che":
         body = header
         body += """| STT | NỘI DUNG | SỐ LIỆU TƯƠNG ỨNG |
 |-----|----------|-------------------|
@@ -311,7 +317,7 @@ Tại đây là thông báo chi tiết tiền lương tháng {thang}/{nam} của
             tong=_fmt_num(tong_cong),
         )
     # ---------- LOAI HOP DONG: bang 7 muc giong mau ----------
-    elif nguon_luong == "Hop dong":
+    elif nguon_luong_norm == "hop dong":
         body = header
         body += """| STT | NỘI DUNG | SỐ LIỆU TƯƠNG ỨNG |
 |-----|----------|-------------------|
@@ -377,12 +383,13 @@ def _build_notice_body(ho_ten: str, thang: str, nam: str, loai: str, latest: dic
     bac_luong = latest.get("bac_luong", "")
     luong_cb = latest.get("luong_cb", "")
     ghi_chu = latest.get("ghi_chu", "")
-    if loai == "Bien che":
-        loai_display = "Bien che"
-    elif loai == "Hop dong":
-        loai_display = "Hop dong"
+    loai_norm = _strip_diacritics(str(loai or "")).lower().strip()
+    if loai_norm == "bien che":
+        loai_display = "Biên chế"
+    elif loai_norm == "hop dong":
+        loai_display = "Hợp đồng"
     else:
-        loai_display = "Khac"
+        loai_display = "Khác"
     body = f"""Kính gửi {ho_ten},
 
 Day la thong bao luong thang {thang}/{nam} cua ban.
@@ -502,7 +509,7 @@ def _render_salary_upload_section(ctx, target_uid: str, key_prefix: str, stage_k
         filename = st.session_state.get(f"{key_prefix}_name", "minh_chung")
         st.info(f"📄 Đã chọn file: **{filename}**")
         if st.button("🔍 Phân tích biến động", key=f"{key_prefix}_analyze", type="primary", width='stretch'):
-            if not get_client():
+            if not has_gemini_api_key():
                 st.error("⚠️ Chưa cấu hình GEMINI_API_KEY. Không thể trích xuất từ file.")
                 st.session_state[stage_key] = None
                 return None
@@ -542,7 +549,7 @@ def _render_salary_upload_section(ctx, target_uid: str, key_prefix: str, stage_k
                         cleaned = cleaned[3:]
                     if cleaned.endswith("```"):
                         cleaned = cleaned[:-3]
-                    extracted = json.loads(cleaned)
+                    extracted = _parse_json_from_ai(cleaned)
                     prog.progress(100, text="✅ Hoàn tất")
                     st.session_state[f"{key_prefix}_extracted"] = extracted
                     st.session_state[stage_key] = "review"
@@ -584,7 +591,7 @@ def _render_salary_upload_section(ctx, target_uid: str, key_prefix: str, stage_k
                         cleaned = cleaned[3:]
                     if cleaned.endswith("```"):
                         cleaned = cleaned[:-3]
-                    extracted = json.loads(cleaned)
+                    extracted = _parse_json_from_ai(cleaned)
                     prog.progress(100, text="✅ Hoàn tất")
                     st.session_state[f"{key_prefix}_extracted"] = extracted
                     st.session_state[stage_key] = "review"
@@ -664,7 +671,7 @@ def _render_salary_upload_section(ctx, target_uid: str, key_prefix: str, stage_k
             truy_linh = st.text_input(
                 "Tự lĩnh",
                 value=str(extracted.get("truy_linh", "") or ""),
-                key=f"{key_prefix}_edit_tl",
+                key=f"{key_prefix}_edit_truy_linh",
             )
             ghi_chu_truy_linh = st.text_input(
                 "Ghi chú tự lĩnh",
@@ -706,14 +713,6 @@ def _render_salary_upload_section(ctx, target_uid: str, key_prefix: str, stage_k
                 st.session_state.pop(f"{key_prefix}_name", None)
                 st.session_state.pop(f"{key_prefix}_extracted", None)
                 return edited
-        with c_cancel:
-            if st.button("❌ Hủy", key=f"{key_prefix}_cancel"):
-                st.session_state[stage_key] = None
-                st.session_state.pop(f"{key_prefix}_bytes", None)
-                st.session_state.pop(f"{key_prefix}_name", None)
-                st.session_state.pop(f"{key_prefix}_extracted", None)
-                st.rerun()
-        return None
         with c_cancel:
             if st.button("❌ Hủy", key=f"{key_prefix}_cancel"):
                 st.session_state[stage_key] = None

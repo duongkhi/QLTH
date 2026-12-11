@@ -11,11 +11,11 @@ from tabs.salary.utils import (
     extract_text_from_pdf_bytes,
     fix_tcvn3_text,
 )
-from ai_client import generate_gemini_text_real, get_client
+from ai_client import generate_gemini_text_real, has_gemini_api_key
 import json
 
 
-def test_prompt_with_file(file_path):
+def run_prompt_with_file(file_path):
     """Kiem tra prompt Gemini voi file anh hoac PDF."""
     ext = file_path.lower().rsplit(".", 1)[-1] if "." in file_path else ""
 
@@ -23,9 +23,8 @@ def test_prompt_with_file(file_path):
     print("Dinh dang:", ext.upper())
     print("-" * 60)
 
-    # Kiem tra client
-    client = get_client()
-    if not client:
+    # Kiem tra khoa Gemini doc lap voi NVIDIA
+    if not has_gemini_api_key():
         print("Chua cau hinh GEMINI_API_KEY!")
         return
     print("Da cau hinh GEMINI_API_KEY")
@@ -110,4 +109,4 @@ if __name__ == "__main__":
         print("Khong tim thay file:", file_path)
         sys.exit(1)
 
-    test_prompt_with_file(file_path)
+    run_prompt_with_file(file_path)

@@ -171,6 +171,8 @@ def search_journal_by_doi_issn(doi: str = "", issn: str = "", isbn: str = "", na
     name = _norm(name)
 
     for key, entry in cat.items():
+        if not isinstance(entry, dict):
+            continue
         if doi and _norm(entry.get("doi")) == doi:
             return entry
         if issn and _norm(entry.get("issn")) == issn:

@@ -23,6 +23,7 @@ from config import (
 from user_service import load_auth_config, compute_allowed_profiles, get_own_profile
 from storage import get_all_existing_profiles
 from ui.sidebar import render_sidebar
+from ui.institute_home import render_institute_home
 from ui.profile_ui import render_public_profile, render_settings_page
 from ui.workspace_ui import render_workspace_module
 from ui.user_admin_ui import render_user_admin_page
@@ -104,118 +105,13 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
-# =========================================================
-# CSS ĐỘNG: Tính toán font size theo độ phân giải màn hình
-# Sử dụng rem (relative to root font-size) để font co giãn linh hoạt
-# =========================================================
-st.markdown(
-    """
-    <script>
-    (function() {
-        function applyResponsiveFont() {
-            var w = window.innerWidth || document.documentElement.clientWidth || document.body.clientWidth;
-            var root = document.documentElement;
-
-            // Tính toán font size cơ bản theo chiều rộng màn hình
-            // Tăng cỡ chữ cơ bản lên để dễ đọc hơn trên mọi màn hình
-            var basePx;
-            if (w < 480) {
-                basePx = 15;
-            } else if (w < 768) {
-                basePx = 16;
-            } else if (w < 1024) {
-                basePx = 17;
-            } else if (w < 1440) {
-                basePx = 18;
-            } else {
-                basePx = 20;
-            }
-
-            // Giới hạn trong khoảng an toàn
-            if (basePx < 14) basePx = 14;
-            if (basePx > 22) basePx = 22;
-
-            // Áp dụng lên root font-size (tất cả các đơn vị rem sẽ tuân theo)
-            root.style.fontSize = basePx + "px";
-        }
-
-        // Chạy ngay khi load
-        applyResponsiveFont();
-
-        // Chạy lại khi thay đổi kích thước cửa sổ
-        window.addEventListener("resize", function() {
-            clearTimeout(window._fontResizeTimer);
-            window._fontResizeTimer = setTimeout(applyResponsiveFont, 150);
-        });
-    })();
-    </script>
-    <style>
-    /* Override font-size base từ CSS tĩnh sang rem để responsive */
-    html, body, [class*="css"] {
-        font-size: 1.125rem !important; /* ~= 18px trên màn hình lớn */
-    }
-    :root {
-        --font-size-base: 1.125rem !important;
-        --font-size-sm: 1rem !important;
-        --font-size-xs: 0.875rem !important;
-        --font-size-lg: 1.25rem !important;
-        --font-size-xl: 1.5rem !important;
-    }
-    h1 { font-size: 2rem !important; }
-    h2 { font-size: 1.75rem !important; }
-    h3 { font-size: 1.5rem !important; }
-    .stMarkdown p, .stMarkdown li, .stMarkdown div {
-        font-size: 1.125rem !important;
-    }
-    .stButton button, .stFormSubmitButton button, .stDownloadButton button {
-        font-size: 1.125rem !important;
-        padding: 10px 16px !important;
-    }
-    .stTextInput input, .stTextArea textarea, .stNumberInput input,
-    .stSelectbox div[data-baseweb="select"] > div,
-    .stMultiSelect div[data-baseweb="select"] > div,
-    .stDateInput input, .stTimeInput input {
-        font-size: 1.125rem !important;
-    }
-    .stCaption, .stCaption p, .stCaption span {
-        font-size: 1rem !important;
-    }
-    .stDataFrame, .stDataEditor {
-        font-size: 1rem !important;
-    }
-    .stSelectbox label, .stTextInput label, .stTextArea label,
-    .stNumberInput label, .stCheckbox label, .stRadio label {
-        font-size: 1rem !important;
-    }
-    </style>
-    """,
-    unsafe_allow_html=True,
-)
-
+# Typography responsive được quản lý tập trung trong static/style.css.
 init_session_state()
 
-# =========================================================
-# TỰ ĐỘNG KHÔI PHỤC PHIÊN ĐĂNG NHẬP TỪ MÁY CỦA BẠN
-# (nếu trước đó đã chọn "Ghi nhớ đăng nhập" và chưa hết hạn)
-# =========================================================
+# Không khôi phục đăng nhập từ tệp dùng chung trên máy chủ.
+# Chỉ dọn tệp phiên cũ nếu còn tồn tại; mỗi phiên phải đăng nhập riêng.
 if not st.session_state.get("logged_in", False):
-    ls = load_local_session()
-    if ls:
-        try:
-            auth_config = load_auth_config()
-            rec = auth_config.get("users", {}).get(ls["username"])
-            if rec and rec.get("password_hash") == ls["password_hash"]:
-                st.session_state.update({
-                    "logged_in": True,
-                    "username": ls["username"],
-                    "last_username": ls["username"],
-                    "chat_history": [],
-                    "auth_mode": "login",
-                    "active_module": "admin",
-                })
-                sync_name_mapping(compute_allowed_profiles(rec))
-        except Exception:
-            clear_local_session()
+    clear_local_session()
 
 # Đăng ký Skill mặc định khi khởi động
 ensure_statistics_skill()
@@ -402,13 +298,17 @@ with col_main:
         "view_mode", DEFAULT_PAGE_BY_ROLE.get(ctx.role, "public_profile")
     )
 
-    if not is_logged_in and mode != "public_profile" and mode != "journal_admin":
-        mode = "public_profile"
-        st.session_state.view_mode = "public_profile"
+    if not is_logged_in and mode not in {
+        "institute_home", "public_profile", "journal_admin"
+    }:
+        mode = "institute_home"
+        st.session_state.view_mode = "institute_home"
 
     # Kiểm tra quyền truy cập trang dựa trên allowed_tools của user
     # Role chỉ dùng hiển thị; phân quyền thực tế dùng allowed_tools (cài trong Admin UI)
-    ALLOWED_FOR_ALL = {"public_profile", "settings", "skill_run", "journal_admin"}
+    ALLOWED_FOR_ALL = {
+        "institute_home", "public_profile", "settings", "skill_run", "journal_admin"
+    }
 
     TOOL_TO_MODE = {
         "salary": "salary",
@@ -436,7 +336,9 @@ with col_main:
         mode = DEFAULT_PAGE_BY_ROLE.get(ctx.role, "public_profile")
         st.session_state.view_mode = mode
 
-    if mode == "public_profile":
+    if mode == "institute_home":
+        render_institute_home(ctx)
+    elif mode == "public_profile":
         render_public_profile(ctx, st.session_state.viewing_profile)
     elif mode == "settings":
         render_settings_page(ctx)

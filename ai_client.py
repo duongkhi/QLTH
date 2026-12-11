@@ -226,12 +226,40 @@ except Exception:
 
 @lru_cache(maxsize=1)
 def get_client():
-    """
-    Kiểm tra cấu hình NVIDIA API.
-    Trả về dict cấu hình nếu có NVIDIA_API_KEY, ngược lại trả về None.
-    """
+    """Trả về cấu hình NVIDIA cho các luồng chat đang dùng Nemotron."""
     api_key = _get_nvidia_api_key()
     return {"api_key": api_key} if api_key else None
+
+
+def _get_gemini_api_key() -> str | None:
+    """Lấy khóa Gemini độc lập với khóa NVIDIA."""
+    try:
+        key = st.secrets.get("GEMINI_API_KEY", "")
+    except Exception:
+        key = ""
+    if not key:
+        key = os.environ.get("GEMINI_API_KEY", "")
+    return key or None
+
+
+@lru_cache(maxsize=1)
+def get_gemini_client():
+    """Tạo Gemini client khi có GEMINI_API_KEY, không yêu cầu NVIDIA_API_KEY."""
+    if not _GEMINI_AVAILABLE:
+        return None
+    api_key = _get_gemini_api_key()
+    if not api_key:
+        return None
+    try:
+        return genai.Client(api_key=api_key)
+    except Exception as e:
+        print(f"❌ Không khởi tạo được Gemini client: {e}")
+        return None
+
+
+def has_gemini_api_key() -> bool:
+    """Cho UI kiểm tra khả năng dùng Gemini mà không phụ thuộc cấu hình NVIDIA."""
+    return bool(_get_gemini_api_key() and _GEMINI_AVAILABLE)
 
 
 def _build_config(thinking, json_mode):
@@ -313,70 +341,144 @@ def generate_gemini_text_real(prompt: str) -> tuple[str | None, str | None]:
         print("[DEBUG Gemini] _GEMINI_AVAILABLE = False")
         return None, None
 
-    api_key = ""
-    try:
-        api_key = st.secrets.get("GEMINI_API_KEY", "")
-        print(f"[DEBUG Gemini] st.secrets.get GEMINI_API_KEY: {'tim thay key (do dai {len(api_key)})' if api_key else 'KHONG TIM THAY KEY'}")
-    except Exception as e:
-        print(f"[DEBUG Gemini] st.secrets loi: {e}")
-        pass
-    if not api_key:
-        api_key = os.environ.get("GEMINI_API_KEY", "")
-        print(f"[DEBUG Gemini] os.environ.get GEMINI_API_KEY: {'tim thay key' if api_key else 'KHONG TIM THAY KEY'}")
-    if not api_key:
-        print("[DEBUG Gemini] Khong co GEMINI_API_KEY nao, tra ve None")
+    client = get_gemini_client()
+    if not client:
+        print("[DEBUG Gemini] Khong khoi tao duoc client, tra ve None")
         return None, None
 
     try:
-        client = genai.Client(api_key=api_key)
-        # Danh sách model fallback, sap xep theo TPD/RPD con lai cao nhat truoc:
-        # gemini-3.5-flash-lite: 7/15 req, ~60K tokens con lai (da xac nhan ton tai)
-        # gemini-3.8-flash: 3/5 req, ~61K tokens con lai (da dung gan het)
-        # gemini-3.6-flash: 4/5 req, 231.83K/250K tokens (da duoc cap nhat)
-        # Cac model con lai co the khong ton tai hoac chua xac nhan
+        # Danh sách model fallback, sap xep theo uu tien cao nhat truoc:
+        # gemini-3.8-flash (da xac nhan ton tai), gemini-3.6-flash, gemini-3.5-flash-lite
         fallback_models = [
-            "gemini-3.5-flash-lite",
             "gemini-3.8-flash",
             "gemini-3.6-flash",
-            "gemini-3.1-flash-lite",
-            "gemini-2.5-flash-lite",
-            "gemini-3-flash",
+            "gemini-3.5-flash-lite",
         ]
+        MAX_ATTEMPTS_PER_MODEL = 3
+        RETRY_WAIT_SECONDS = 10
         last_error = None
         for model_name in fallback_models:
-            try:
-                # gemini-3.8-flash khong ho tro ThinkingLevel.MINIMAL -> dung LOW
-                thinking = (
-                    genai_types.ThinkingLevel.LOW
-                    if "3.8" in model_name
-                    else genai_types.ThinkingLevel.MINIMAL
-                )
-                resp = client.models.generate_content(
-                    model=model_name,
-                    contents=prompt,
-                    config=genai_types.GenerateContentConfig(
-                        thinking_config=genai_types.ThinkingConfig(
-                            thinking_level=thinking
-                        )
-                    ),
-                )
-                if resp.text:
-                    print(f"[DEBUG Gemini] Goi Gemini thanh cong voi model {model_name}")
-                    return resp.text, model_name
-            except Exception as e:
-                last_error = e
-                # Neu la loi auth (401/403) khong can thu model tiep theo
-                err_str = str(e).lower()
-                if "401" in err_str or "403" in err_str or "unauthorized" in err_str or "forbidden" in err_str:
-                    print(f"[DEBUG Gemini] Model {model_name} loi auth: {e}, bo qua fallback")
-                    raise
-                print(f"[DEBUG Gemini] Model {model_name} loi: {e}, thu model tiep theo")
-                continue
+            for attempt in range(1, MAX_ATTEMPTS_PER_MODEL + 1):
+                try:
+                    # gemini-3.8-flash khong ho tro ThinkingLevel.MINIMAL -> dung LOW
+                    thinking = (
+                        genai_types.ThinkingLevel.LOW
+                        if "3.8" in model_name
+                        else genai_types.ThinkingLevel.MINIMAL
+                    )
+                    resp = client.models.generate_content(
+                        model=model_name,
+                        contents=prompt,
+                        config=genai_types.GenerateContentConfig(
+                            thinking_config=genai_types.ThinkingConfig(
+                                thinking_level=thinking
+                            )
+                        ),
+                    )
+                    if resp.text:
+                        print(f"[DEBUG Gemini] Goi Gemini thanh cong voi model {model_name}")
+                        return resp.text, model_name
+                except Exception as e:
+                    last_error = e
+                    err_str = str(e).lower()
+                    # Neu la loi auth (401/403) khong can thu model tiep theo
+                    if "401" in err_str or "403" in err_str or "unauthorized" in err_str or "forbidden" in err_str:
+                        print(f"[DEBUG Gemini] Model {model_name} loi auth: {e}, bo qua fallback")
+                        raise
+                    # Het token (429) -> chuyen model ngay, khong retry
+                    if "429" in err_str or "quota" in err_str or "rate limit" in err_str:
+                        print(f"[DEBUG Gemini] Model {model_name} het token, chuyen model ngay: {e}")
+                        break
+                    # Loi 5xx (ban) -> cho phep retry neu chua het lan
+                    if attempt < MAX_ATTEMPTS_PER_MODEL:
+                        print(f"[DEBUG Gemini] Model {model_name} loi lan {attempt}/{MAX_ATTEMPTS_PER_MODEL}, doi {RETRY_WAIT_SECONDS}s...: {e}")
+                        time.sleep(RETRY_WAIT_SECONDS)
+                        continue
+                    print(f"[DEBUG Gemini] Model {model_name} het {MAX_ATTEMPTS_PER_MODEL} lan, chuyen model tiep theo: {e}")
+                    break
         print(f"[DEBUG Gemini] Het tat ca model fallback, loi cuoi cung: {last_error}")
     except Exception as e:
         print(f"[DEBUG Gemini] Loi ngoai le: {e}")
         return None, None
     print("[DEBUG Gemini] Khong co model nao tra ve ket qua")
+    return None, None
+
+
+def generate_gemini_with_file_real(
+    prompt: str,
+    file_bytes: bytes,
+    mime_type: str,
+) -> tuple[str | None, str | None]:
+    """
+    Gửi kèm file nhị phân (PDF, ảnh PNG/JPG...) trực tiếp lên Gemini multimodal.
+    Gemini tự đọc và trích xuất thông tin từ file, không cần trích xuất văn bản cục bộ trước.
+
+    Returns:
+        Tuple (text, model_name) hoac (None, None) neu that bai.
+    """
+    if not _GEMINI_AVAILABLE:
+        print("[DEBUG Gemini] _GEMINI_AVAILABLE = False")
+        return None, None
+
+    client = get_gemini_client()
+    if not client:
+        print("[DEBUG Gemini File] Khong khoi tao duoc client, tra ve None")
+        return None, None
+
+    try:
+        # Danh sách model fallback, sap xep theo uu tien cao nhat truoc:
+        # gemini-3.8-flash, gemini-3.6-flash, gemini-3.5-flash-lite
+        fallback_models = [
+            "gemini-3.8-flash",
+            "gemini-3.6-flash",
+            "gemini-3.5-flash-lite",
+        ]
+        MAX_ATTEMPTS_PER_MODEL = 3
+        RETRY_WAIT_SECONDS = 10
+        last_error = None
+        for model_name in fallback_models:
+            for attempt in range(1, MAX_ATTEMPTS_PER_MODEL + 1):
+                try:
+                    thinking = (
+                        genai_types.ThinkingLevel.LOW
+                        if "3.8" in model_name
+                        else genai_types.ThinkingLevel.MINIMAL
+                    )
+                    resp = client.models.generate_content(
+                        model=model_name,
+                        contents=[
+                            prompt,
+                            genai_types.Part.from_bytes(data=file_bytes, mime_type=mime_type),
+                        ],
+                        config=genai_types.GenerateContentConfig(
+                            thinking_config=genai_types.ThinkingConfig(
+                                thinking_level=thinking
+                            )
+                        ),
+                    )
+                    if resp.text:
+                        print(f"[DEBUG Gemini File] Goi Gemini thanh cong voi model {model_name}")
+                        return resp.text, model_name
+                except Exception as e:
+                    last_error = e
+                    err_str = str(e).lower()
+                    if "401" in err_str or "403" in err_str or "unauthorized" in err_str or "forbidden" in err_str:
+                        print(f"[DEBUG Gemini File] Model {model_name} loi auth: {e}, bo qua fallback")
+                        raise
+                    if "429" in err_str or "quota" in err_str or "rate limit" in err_str:
+                        print(f"[DEBUG Gemini File] Model {model_name} het token, chuyen model ngay: {e}")
+                        break
+                    if attempt < MAX_ATTEMPTS_PER_MODEL:
+                        print(f"[DEBUG Gemini File] Model {model_name} loi lan {attempt}/{MAX_ATTEMPTS_PER_MODEL}, doi {RETRY_WAIT_SECONDS}s...: {e}")
+                        time.sleep(RETRY_WAIT_SECONDS)
+                        continue
+                    print(f"[DEBUG Gemini File] Model {model_name} het {MAX_ATTEMPTS_PER_MODEL} lan, chuyen model tiep theo: {e}")
+                    break
+        print(f"[DEBUG Gemini File] Het tat ca model fallback, loi cuoi cung: {last_error}")
+    except Exception as e:
+        print(f"[DEBUG Gemini File] Loi ngoai le: {e}")
+        return None, None
+    print("[DEBUG Gemini File] Khong co model nao tra ve ket qua")
     return None, None
 
 

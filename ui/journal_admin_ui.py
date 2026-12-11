@@ -20,12 +20,29 @@ from journal_service import (
 )
 from storage import write_system_log
 from supabase_adapter import list_all_keys, load_json_from_db, save_json_to_db
-from ai_client import generate_gemini_text_real
+from ai_client import (
+    generate_gemini_text_real,
+    generate_gemini_with_file_real,
+    has_gemini_api_key,
+)
 from docx_utils import extract_profile_document, extract_text_from_pdf_bytes, fix_tcvn3_text, extract_text_from_docx, ScannedPdfError
 from security import _strip_diacritics
 import pymupdf
 import io
 import json as _json
+from ui.upload_common import _parse_json_from_ai
+
+
+def _extract_text_from_image_bytes(image_bytes: bytes, filename: str) -> str:
+    """OCR ảnh bằng Gemini multimodal; trả chuỗi rỗng nếu không đọc được."""
+    extension = filename.lower().rsplit(".", 1)[-1] if "." in filename else "png"
+    mime_type = "image/jpeg" if extension in ("jpg", "jpeg") else "image/png"
+    prompt = (
+        "Đọc toàn bộ chữ tiếng Việt trong ảnh minh chứng. "
+        "Chỉ trả về văn bản đã đọc, giữ bố cục dòng, không giải thích."
+    )
+    text, _ = generate_gemini_with_file_real(prompt, image_bytes, mime_type)
+    return text or ""
 
 
 def render_journal_admin_page(ctx) -> None:
@@ -305,7 +322,7 @@ def _render_publication_tab(ctx, can_manage) -> None:
                         "- quartile: chất lượng (Q1, Q2, Q3, Q4...)\n"
                         "- year: năm\n\n"
                         "Trả về CHỈ JSON thuần, không bao bọc markdown, không giải thích thêm.\n\n"
-                        "NỘI DUNG FILE:\n" + " + raw_text[:12000] + "
+                        "NỘI DUNG FILE:\n" + raw_text[:12000]
                     )
                     gemini_text, gemini_model = generate_gemini_text_real(prompt)
                     if not gemini_text:
@@ -320,7 +337,7 @@ def _render_publication_tab(ctx, can_manage) -> None:
                         cleaned = cleaned[:-3]
                     cleaned = cleaned.strip()
                     try:
-                        parsed = json.loads(cleaned)
+                        parsed = _parse_json_from_ai(cleaned)
                     except Exception as e:
                         st.error(f"❌ Lỗi phân tích JSON từ Gemini: {e}")
                         return
@@ -369,8 +386,11 @@ def _render_publication_tab(ctx, can_manage) -> None:
                 return
 
             if st.button("💾 Lưu danh mục chất lượng", type="primary", key="btn_save_catalog"):
-                # Lưu toàn bộ df_cat (không chỉ preview)
-                entries = df_cat.to_dict("records")
+                # Gộp phần đã sửa ở preview với các dòng còn lại, không bỏ chỉnh sửa của người dùng.
+                remaining_rows = df_cat.iloc[preview_rows:]
+                entries = pd.concat(
+                    [edited_preview, remaining_rows], ignore_index=True
+                ).to_dict("records")
 
                 # Chuẩn hóa entries trước khi lưu
                 clean_entries = []
@@ -464,8 +484,6 @@ def _render_publication_tab(ctx, can_manage) -> None:
                 st.session_state.pop("catalog_preview_editor", None)
                 st.rerun()
 
-            st.session_state.pop("catalog_preview_editor", None)
-            st.rerun()
 
 
 def _render_degree_tab(ctx) -> None:
@@ -701,8 +719,7 @@ def _render_degree_tab(ctx) -> None:
         filename = st.session_state.get(f"{key_prefix}_name", "minh_chung")
         st.info(f"📄 Đã chọn file: **{filename}**")
         if st.button("🔍 Phân tích văn bằng", key=f"{key_prefix}_analyze", type="primary", width='stretch'):
-            from ai_client import get_client
-            if not get_client():
+            if not has_gemini_api_key():
                 st.error("⚠️ Chưa cấu hình GEMINI_API_KEY. Không thể trích xuất từ file.")
                 st.session_state[stage_key] = None
             else:
@@ -719,7 +736,7 @@ def _render_degree_tab(ctx) -> None:
                             raw = _fix_tcvn(raw)[:4000]
                         except ScannedPdfError:
                             # PDF quét (scan) - trích xuất ảnh từ mỗi trang và OCR bằng Gemini
-                            ocr_model = "gemini-3.5-flash-lite"
+                            ocr_model = "Gemini (tự động chọn model)"
                             with st.status(
                                 f"📄 Đang OCR bằng model {ocr_model}...",
                                 expanded=True,
@@ -733,26 +750,31 @@ def _render_degree_tab(ctx) -> None:
                                 with pymupdf.open(stream=raw_bytes, filetype="pdf") as doc:
                                     for page_idx, page in enumerate(doc):
                                         ocr_status.update(
-                                            label=f"📄 Đang OCR trang {page_idx + 1}/{total_pages} bằng model {ocr_model}...",
+                                            label=f"📄 Đang OCR trang {page_idx + 1}/{total_pages} bằng {ocr_model}...",
                                         )
+                                        page_texts = []
                                         images = page.get_images(full=True)
-                                        if images:
-                                            for img in images:
-                                                xref = img[0]
-                                                pix = pymupdf.Pixmap(doc, xref)
-                                                if pix.n - pix.alpha > 3:
-                                                    pix = pymupdf.Pixmap(pymupdf.csRGB, pix)
-                                                img_bytes = pix.tobytes("png")
-                                                page_text = _extract_text_from_image_bytes(img_bytes, f"trang_{page_idx+1}.png")
-                                                if page_text.strip():
-                                                    raw_pages.append(page_text)
-                                        # Fallback: render trang thành ảnh nếu không có ảnh embed
-                                        if not images or not raw_pages:
+                                        for img in images:
+                                            xref = img[0]
+                                            pix = pymupdf.Pixmap(doc, xref)
+                                            if pix.n - pix.alpha > 3:
+                                                pix = pymupdf.Pixmap(pymupdf.csRGB, pix)
+                                            img_bytes = pix.tobytes("png")
+                                            page_text = _extract_text_from_image_bytes(
+                                                img_bytes, f"trang_{page_idx + 1}.png"
+                                            )
+                                            if page_text.strip():
+                                                page_texts.append(page_text)
+                                        # Nếu trang này chưa có chữ thì render chính trang đó để OCR.
+                                        if not page_texts:
                                             pix = page.get_pixmap(dpi=150)
                                             img_bytes = pix.tobytes("png")
-                                            page_text = _extract_text_from_image_bytes(img_bytes, f"trang_{page_idx+1}.png")
+                                            page_text = _extract_text_from_image_bytes(
+                                                img_bytes, f"trang_{page_idx + 1}.png"
+                                            )
                                             if page_text.strip():
-                                                raw_pages.append(page_text)
+                                                page_texts.append(page_text)
+                                        raw_pages.extend(page_texts)
                                 raw = "\n".join(raw_pages)
                                 from docx_utils import fix_tcvn3_text as _fix_tcvn2
                                 raw = _fix_tcvn2(raw)[:4000]
@@ -816,7 +838,7 @@ def _render_degree_tab(ctx) -> None:
                                 cleaned = cleaned[:-3]
                             cleaned = cleaned.strip()
                             try:
-                                extracted = _json.loads(cleaned)
+                                extracted = _parse_json_from_ai(cleaned)
                             except Exception:
                                 extracted = {}
 

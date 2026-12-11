@@ -19,6 +19,7 @@ from supabase_adapter import (
     get_ai_settings, filter_profiles_in_db, load_json_from_db,
     save_json_to_db, load_many,
 )
+from ui.upload_common import _parse_json_from_ai
 from finance_agent import (
     query_finance_data_tool, query_transactions_tool, search_knowledge_base,
 )
@@ -105,10 +106,10 @@ def search_profiles_dynamic(operator, field, value, allowed_profiles):
 
 def _filter_public_only(profile_data: dict) -> dict:
     configured = profile_data.get("_public_fields")
-    allowed = set(configured) if isinstance(configured, list) else DEFAULT_PUBLIC_FIELDS
+    allowed = set(configured) if isinstance(configured, list) else set(DEFAULT_PUBLIC_FIELDS)
     return {
         k: v for k, v in profile_data.items()
-        if not k.startswith("_") and (k in allowed or k in DEFAULT_PUBLIC_FIELDS) and v
+        if not k.startswith("_") and k in allowed and v
     }
 
 
@@ -331,13 +332,25 @@ def _handle_retrieve(action: str, args: dict, ctx_info: dict,
 
     elif action == "search_profiles":
         status = "search"
-        target_list = allowed_profiles if allowed_profiles else all_existing
-        result = _search_profiles_dynamic(
-            str(args.get("operator", "eq")),
-            str(args.get("field", "")),
-            str(args.get("value", "")),
-            target_list,
-        )
+        field = str(args.get("field", "")).strip()
+        # Với người không có quyền quản lý, chỉ tìm theo các trường tên
+        # vốn đã hiển thị công khai. Không cho truy vấn số điện thoại,
+        # ngày sinh, quan hệ gia đình hoặc trường riêng tư khác.
+        public_search_fields = {"ho_va_ten", "ho_ten", "full_name", "name"}
+        if role not in ("admin", "manager") and field not in public_search_fields:
+            result = {
+                "error": "Bạn chỉ được tìm hồ sơ theo họ tên. "
+                         "Trường được yêu cầu không thuộc dữ liệu tìm kiếm công khai."
+            }
+            status = "error"
+        else:
+            target_list = allowed_profiles if allowed_profiles else all_existing
+            result = _search_profiles_dynamic(
+                str(args.get("operator", "eq")),
+                field,
+                str(args.get("value", "")),
+                target_list,
+            )
 
     elif action == "query_transactions":
         if not can_finance:
@@ -355,8 +368,13 @@ def _handle_retrieve(action: str, args: dict, ctx_info: dict,
             )
 
     elif action == "search_knowledge":
-        status = "knowledge"
-        result = search_knowledge_base(str(args.get("query", "")), module="finance")
+        allowed_tools = set(user_record.get("allowed_tools") or [])
+        if role in ("admin", "manager") or "knowledge" in allowed_tools:
+            status = "knowledge"
+            result = search_knowledge_base(str(args.get("query", "")), module="finance")
+        else:
+            status = "error"
+            result = {"error": "Bạn không có quyền tra cứu tri thức nội bộ."}
 
     elif action == "get_salary":
         # Tra cuu luong: user chi xem chinh minh, admin/manager xem tat ca
@@ -558,7 +576,7 @@ def _handle_file(user_q: str, file_bytes: bytes, filename: str,
         if cleaned.endswith("```"):
             cleaned = cleaned[:-3]
         cleaned = cleaned.strip()
-        extracted = json.loads(cleaned)
+        extracted = _parse_json_from_ai(cleaned)
     except Exception as e:
         return (f"❌ Lỗi phân tích file: {e}", used, p_used, "error")
 
@@ -581,6 +599,7 @@ def _handle_file(user_q: str, file_bytes: bytes, filename: str,
             "matched_key": matched_key,
             "filename": filename,
             "confidence": confidence,
+            "username": username,
         }
         extracted_name = (
             extracted.get("ho_va_ten")
@@ -630,8 +649,11 @@ def chat_with_ai(user_q, allowed_profiles, username, user_record,
     """
     role = user_record.get("role", "user") if user_record else "user"
     own_profile = get_own_profile(user_record or {}, username) if username else None
+    allowed_tools = set((user_record or {}).get("allowed_tools") or [])
+    # Quyền trên các trang khác (ví dụ journal_admin) không được tự cấp
+    # quyền đọc số liệu tài chính/chứng từ.
     can_finance = role in ("admin", "manager") or bool(
-        (user_record or {}).get("allowed_tools")
+        allowed_tools.intersection({"workspace", "finance"})
     )
     db_prompt = get_ai_settings().get("chat_system_prompt", "")
     ctx_info = {
@@ -653,11 +675,29 @@ def chat_with_ai(user_q, allowed_profiles, username, user_record,
             "có", "co", "đồng ý", "dong y", "ok", "chấp nhận", "chap nhan",
             "đồng ý bổ sung", "dong y bo sung", "chấp nhận bổ sung", "chap nhan bo sung",
         ):
-            extracted = pending.get("extracted", {})
             matched_key = pending.get("matched_key")
+            # Dữ liệu chờ phải thuộc đúng tài khoản đã tạo và tài khoản
+            # hiện tại vẫn phải có quyền ghi vào hồ sơ đó.
+            can_write = bool(username) and pending.get("username") == username and (
+                role in ("admin", "manager")
+                or (own_profile and matched_key == own_profile)
+            )
+            if not can_write:
+                st.session_state.pop("_pending_profile_update", None)
+                return (
+                    "❌ Dữ liệu chờ không thuộc tài khoản hiện tại hoặc quyền ghi đã thay đổi. "
+                    "Vui lòng tải lại file.",
+                    False, None, "no_permission",
+                )
+            extracted = pending.get("extracted", {})
             filename = pending.get("filename", "file")
             confidence = pending.get("confidence", "")
-            final, changes = merge_and_save(matched_key, extracted, overwrite=False)
+            try:
+                final, changes = merge_and_save(matched_key, extracted, overwrite=False)
+            except Exception as e:
+                return f"❌ Không cập nhật được hồ sơ: {e}", True, matched_key, "error"
+            if final is False or final is None:
+                return "❌ Không lưu được hồ sơ. Dữ liệu chờ vẫn được giữ để bạn thử lại.", True, matched_key, "error"
             st.session_state.pop("_pending_profile_update", None)
             answer = (
                 f"✅ Đã cập nhật hồ sơ **{matched_key}** từ dữ liệu file '{filename}'\\n"
@@ -689,8 +729,15 @@ def chat_with_ai(user_q, allowed_profiles, username, user_record,
     hist_text = ""
     if chat_history:
         recent = chat_history[-6:]
-        lines = [f"{'User' if m['role'] == 'user' else 'Assistant'}: {m['content']}"
-                 for m in recent]
+        lines = []
+        for m in recent:
+            content = str(m.get("content", ""))
+            if m.get("role") == "user" and (
+                _re.match(r"(?:thêm|tạo)\s+user\s+\S+\s+(?:pass|mật\s+khẩu)\s+\S+", content, _re.IGNORECASE)
+                or _re.match(r"add\s+user\s+\S+\s+password\s+\S+", content, _re.IGNORECASE)
+            ):
+                content = "[Lệnh tạo tài khoản có mật khẩu đã được ẩn]"
+            lines.append(f"{'User' if m['role'] == 'user' else 'Assistant'}: {content}")
         if lines:
             hist_text = "Lịch sử gần đây:\n" + "\n".join(lines) + "\n\n"
 

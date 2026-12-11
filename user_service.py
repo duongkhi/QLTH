@@ -2,7 +2,11 @@
 import re
 import streamlit as st
 from datetime import datetime
-from supabase_adapter import load_json_from_db, save_json_to_db
+from supabase_adapter import (
+    load_json_from_db,
+    load_json_from_db_strict,
+    save_json_to_db,
+)
 from storage import get_all_existing_profiles, load_user_profile
 from security import hash_password, _strip_diacritics
 from config import DON_VI_CONG_TAC_VIEN, DON_VI_CONG_TAC_TONG
@@ -31,7 +35,9 @@ def _migrate_user_record(uname, rec):
 
 # ---------- Auth config ----------
 def load_auth_config():
-    cfg = load_json_from_db("auth_config")
+    # Chỉ khởi tạo mặc định khi Supabase xác nhận khóa chưa tồn tại.
+    # Nếu đọc lỗi, ngoại lệ được giữ nguyên và tuyệt đối không ghi đè.
+    cfg = load_json_from_db_strict("auth_config")
     if not cfg or "users" not in cfg:
         if "DEFAULT_ADMIN_PW" not in st.secrets:
             raise RuntimeError("Thiếu st.secrets['DEFAULT_ADMIN_PW'] – phải cung cấp mật khẩu admin mặc định.")
@@ -44,14 +50,15 @@ def load_auth_config():
                 "allowed_tools": ["workspace", "knowledge", "form_batch"],
             }
         }}
-        save_json_to_db("auth_config", cfg)
+        if not save_json_to_db("auth_config", cfg):
+            raise RuntimeError("Không thể lưu cấu hình admin mặc định vào Supabase.")
     for u, r in cfg.get("users", {}).items():
         _migrate_user_record(u, r)
     return cfg
 
 
 def save_auth_config(cfg):
-    save_json_to_db("auth_config", cfg)
+    return save_json_to_db("auth_config", cfg)
 
 
 # ---------- Permission ----------
@@ -95,7 +102,8 @@ def create_user(u, pw):
         "role": "user",
         "allowed_tools": [],
     }
-    save_auth_config(c)
+    if not save_auth_config(c):
+        return False, "Không lưu được tài khoản mới. Vui lòng thử lại."
     return True, "Đăng ký thành công! Hãy nạp dữ liệu ở mục Setting."
 
 
@@ -111,7 +119,8 @@ def admin_create_user(u, pw, role, own_prof=None, allowed_tools=None, salary_pro
         "role": role,
         "allowed_tools": allowed_tools or [],
     }
-    save_auth_config(c)
+    if not save_auth_config(c):
+        return False, f"Không lưu được tài khoản '{u}' vào Supabase."
     if c["users"][u]["own_profile"] and load_user_profile(c["users"][u]["own_profile"]):
         from name_mapping import sync_name_mapping
         sync_name_mapping([c["users"][u]["own_profile"]])
@@ -128,7 +137,8 @@ def admin_update_user(target, new_role, new_own, new_tools=None, salary_profile_
     rec["salary_profile_id"] = salary_profile_id if salary_profile_id else target
     if new_tools is not None:
         rec["allowed_tools"] = new_tools
-    save_auth_config(c)
+    if not save_auth_config(c):
+        return False, f"Không lưu được phân quyền mới cho '{target}'."
     return True, f"Đã cập nhật phân quyền cho '{target}'."
 
 
@@ -137,7 +147,8 @@ def admin_reset_password(target, new_pw):
     if target not in c["users"]:
         return False, "Không tìm thấy user."
     c["users"][target]["password_hash"] = hash_password(new_pw)
-    save_auth_config(c)
+    if not save_auth_config(c):
+        return False, f"Không lưu được mật khẩu mới cho '{target}'."
     return True, f"Đã reset mật khẩu cho '{target}'."
 
 
@@ -148,7 +159,8 @@ def admin_delete_user(target, current):
     if target not in c["users"]:
         return False, "Không tìm thấy user."
     del c["users"][target]
-    save_auth_config(c)
+    if not save_auth_config(c):
+        return False, f"Không xóa được user '{target}' trên Supabase."
     return True, f"Đã xóa user '{target}'."
 
 
@@ -157,8 +169,7 @@ def update_user_password(u, new_pw):
     if u not in c["users"]:
         return False
     c["users"][u]["password_hash"] = hash_password(new_pw)
-    save_auth_config(c)
-    return True
+    return bool(save_auth_config(c))
 
 
 # ============================================================

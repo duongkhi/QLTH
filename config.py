@@ -13,9 +13,10 @@ MAX_RETRIES = 2
 
 MODELS_TO_TRY = [
     {"name": "gemini-3.8-flash", "thinking": types.ThinkingLevel.LOW if _GEN_AI_TYPES_AVAILABLE else None},
+    {"name": "gemini-3.6-flash", "thinking": types.ThinkingLevel.MINIMAL if _GEN_AI_TYPES_AVAILABLE else None},
     {"name": "gemini-3.5-flash-lite", "thinking": types.ThinkingLevel.MINIMAL if _GEN_AI_TYPES_AVAILABLE else None},
 ]
-CHAT_MODELS_TO_TRY = ["gemini-3.5-flash-lite", "gemini-3.8-flash"]
+CHAT_MODELS_TO_TRY = ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite"]
 
 FORM_TEMPLATE_PREFIX = "_form_template_"
 FORM_TEMPLATE_INDEX = "_form_template_index"
@@ -28,15 +29,23 @@ SYSTEM_KEY_PREFIXES = (
     "chat_history_",
     "finance_",
     "kb_",
+    "salary_",
+    "skill_tree_",
     "journal_quality_catalog_",
 )
 SYSTEM_EXACT_KEYS = META_KEYS | {
     "admin_rules",
+    "other_rules",
     "finance_rules",
     "finance_projects",
     "finance_disbursements",
     "finance_transactions",
     "journal_quality_catalog_Scimago_2025_index",
+    "smtp_config",
+    "notifications",
+    "form_templates",
+    "catalog_display_names",
+    "uploaded_catalog_files",
 }
 
 # Danh sách công cụ nghiệp vụ có thể cấp quyền cho User / Manager
@@ -69,7 +78,7 @@ DEFAULTS = {
     "upload_detected_name": None,
     "upload_detected_dob": None,
     # --- Trạng thái điều hướng Version 2 ---
-    "view_mode": "public_profile",   # public_profile | settings | workspace | user_admin
+    "view_mode": "institute_home",   # institute_home | public_profile | settings | workspace | user_admin
     "viewing_profile": "",           # Profile key đang xem ở chế độ Public (VD: VuDuong)
     "show_login_panel": False,       # Bật/tắt khung đăng nhập trên sidebar
 }
@@ -131,7 +140,7 @@ PAGE_PERMISSIONS = {
         "profile", "settings",
     ],
     "guest": [
-        "profile",
+        "institute_home", "profile",
     ],
 }
 
@@ -141,7 +150,7 @@ DEFAULT_PAGE_BY_ROLE = {
     "manager": "profile",
     "ke_toan": "salary",
     "user": "profile",
-    "guest": "profile",
+    "guest": "institute_home",
 }
 
 # ============================================================

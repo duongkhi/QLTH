@@ -10,6 +10,51 @@ def _norm(s: str) -> str:
     s = "".join(ch for ch in s if unicodedata.category(ch) != "Mn")
     return s.lower().replace(" ", "").replace("_", "").replace("-", "")
 
+def _dedupe_publication_rows(rows):
+    """Gộp các dòng cùng bài/năm/DOI và tổng hợp tác giả nội bộ duy nhất."""
+    groups = {}
+    for original in rows:
+        title_key = _norm(original.get("Ten bai bao", ""))
+        doi_key = str(original.get("DOI", "") or "").strip().casefold()
+        identity = (title_key, original.get("Nam", 0), doi_key)
+        if not title_key and not doi_key:
+            continue
+        row = dict(original)
+        row.setdefault("So tac gia noi bo", 1)
+        row.setdefault("Danh sach tac gia noi bo", str(row.get("Ma HS", "")))
+        row["_dedupe_keys"] = [str(row.get("Ma HS", ""))]
+        row["_dedupe_names"] = [str(row.get("Ho ten", ""))]
+        row["_dedupe_roles"] = [str(row.get("Vai tro", ""))]
+        row["_dedupe_units"] = [str(row.get("Don vi", ""))]
+        if identity not in groups:
+            groups[identity] = row
+            continue
+
+        target = groups[identity]
+        for field, values in (
+            ("_dedupe_keys", row["_dedupe_keys"]),
+            ("_dedupe_names", row["_dedupe_names"]),
+            ("_dedupe_roles", row["_dedupe_roles"]),
+            ("_dedupe_units", row["_dedupe_units"]),
+        ):
+            target[field].extend(v for v in values if v and v not in target[field])
+
+    result = []
+    for row in groups.values():
+        keys = row.pop("_dedupe_keys")
+        names = row.pop("_dedupe_names")
+        roles = row.pop("_dedupe_roles")
+        units = row.pop("_dedupe_units")
+        row["Ma HS"] = "; ".join(keys)
+        row["Ho ten"] = "; ".join(names)
+        row["Vai tro"] = "; ".join(roles)
+        row["Don vi"] = "; ".join(units)
+        row["So tac gia noi bo"] = len(keys)
+        row["Danh sach tac gia noi bo"] = "; ".join(keys)
+        result.append(row)
+    return result
+
+
 def _calc_salary_impl(args, ctx):
     """Tính lương một nhân sự cho 1 tháng. Math 100% bằng Python."""
     profile_key = args["profile_key"]
@@ -253,7 +298,9 @@ def _thong_ke_bai_bao_impl(args, ctx):
                 "Loai bai bao": p.get("document_type", ""),
             })
 
+    rows = _dedupe_publication_rows(rows)
     total = len(rows)
+    total_contributions = sum(r["So tac gia noi bo"] for r in rows)
     isi = sum(1 for r in rows if "ISI" in str(r["Loai chi so"]))
     scopus = sum(1 for r in rows if "Scopus" in str(r["Loai chi so"]))
     trong_nuoc = sum(1 for r in rows if "Trong" in str(r["Loai chi so"]))
@@ -264,6 +311,7 @@ def _thong_ke_bai_bao_impl(args, ctx):
 
     summary = {
         "Tong so": total,
+        "Tong luot dong hop": total_contributions,
         "ISI/SCIE": isi,
         "Scopus": scopus,
         "Trong nuoc": trong_nuoc,

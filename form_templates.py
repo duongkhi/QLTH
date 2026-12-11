@@ -12,7 +12,8 @@ from supabase_adapter import get_client  # ⚠️ đổi theo adapter của bạ
 from config import MAX_CHARS
 from security import _norm, _strip_diacritics
 from docx_utils import extract_document_title, smart_truncate
-from ai_client import call_model_json
+from ai_client import call_model_json, generate_gemini_text_real
+from ui.upload_common import _parse_json_from_ai
 from form_prompts import detect_category_from_title, CATEGORIES
 
 
@@ -206,9 +207,10 @@ Trả về DUY NHẤT JSON: {{"title": "...", "category": "cv|ly_lich|don_xin_vi
             def progress(self, *a, **kw): pass
         progress = _Dummy()
     try:
-        import json
-        out = call_model_json(prompt, progress, 20, 80, label="🤖 Trích fields")
-        data = json.loads(out)
+        out, model_name = generate_gemini_text_real(prompt)
+        if not out:
+            return [], None, None
+        data = _parse_json_from_ai(out)
         fields = [f.strip() for f in data.get("fields", []) if f and f.strip()]
         title = (data.get("title") or "").strip() or None
         cat = (data.get("category") or "").strip() or None

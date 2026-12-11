@@ -1,7 +1,8 @@
 # finance_agent.py
 import json
 from google.genai import types
-from ai_client import _generate_with_retry
+from ai_client import get_gemini_client
+from config import MODELS_TO_TRY
 from finance_service import load_finance_data, get_project_metrics
 from supabase_adapter import get_ai_settings, load_json_from_db, list_keys_with_prefix, load_many
 import unicodedata
@@ -150,6 +151,10 @@ def query_transactions_tool(project_id="", action="list", allowed_projects=None)
 # CHAT
 # =============================================================
 def chat_with_finance_ai(user_q, chat_history=None, allowed_project_ids=None):
+    client = get_gemini_client()
+    if not client:
+        return "Chưa cấu hình GEMINI_API_KEY cho trợ lý tài chính.", None
+
     ai_cfg = get_ai_settings()
     db_prompt = ai_cfg.get("chat_system_prompt", "")
 
@@ -227,35 +232,43 @@ def chat_with_finance_ai(user_q, chat_history=None, allowed_project_ids=None):
 
     status = None
     
+    model_name = MODELS_TO_TRY[-1]["name"]
     for _ in range(3):
-        resp = _generate_with_retry(cfg, contents)
+        resp = client.models.generate_content(
+            model=model_name,
+            contents=contents,
+            config=cfg,
+        )
         
-        if resp.function_calls:
+        function_calls = list(resp.function_calls or [])
+        if function_calls:
             contents.append(resp.candidates[0].content)
             parts = []
-            for fc in resp.function_calls:
-                if fc.name == "query_finance_data":
+            for fc in function_calls:
+                function_name = fc.name or ""
+                function_args = fc.args or {}
+                if function_name == "query_finance_data":
                     status = "data"
                     res = query_finance_data_tool(
-                        field=str(fc.args.get("field", "")),
-                        operator=str(fc.args.get("operator", "all")),
-                        value=str(fc.args.get("value", "")),
-                        action=str(fc.args.get("action", "list")),
+                        field=str(function_args.get("field", "")),
+                        operator=str(function_args.get("operator", "all")),
+                        value=str(function_args.get("value", "")),
+                        action=str(function_args.get("action", "list")),
                         allowed_projects=allowed_project_ids,
                     )
-                elif fc.name == "query_transactions":
+                elif function_name == "query_transactions":
                     status = "transaction"
                     res = query_transactions_tool(
-                        project_id=str(fc.args.get("project_id", "")),
-                        action=str(fc.args.get("action", "list")),
+                        project_id=str(function_args.get("project_id", "")),
+                        action=str(function_args.get("action", "list")),
                         allowed_projects=allowed_project_ids,
                     )
-                elif fc.name == "search_knowledge":
+                elif function_name == "search_knowledge":
                     status = "knowledge"
-                    res = search_knowledge_base(str(fc.args.get("query", "")))
+                    res = search_knowledge_base(str(function_args.get("query", "")))
                 else:
                     res = {"error": "Unknown tool"}
-                parts.append(types.Part.from_function_response(name=fc.name, response={"result": res}))
+                parts.append(types.Part.from_function_response(name=function_name, response={"result": res}))
             contents.append(types.Content(role="user", parts=parts))
         else:
             return (resp.text or "").strip(), status

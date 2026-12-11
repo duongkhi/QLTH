@@ -945,3 +945,137 @@ header {visibility: hidden;}
 
 /* End of profile CSS */
 
+/* ==========================================================================
+   UI REFINEMENTS — nguồn duy nhất cho typography responsive
+   Đặt cuối tệp để thay các giá trị cũ mà không thay đổi luồng ứng dụng.
+   ========================================================================== */
+:root {
+    --font-size-base: 16px;
+    --font-size-sm: 14px;
+    --font-size-xs: 13px;
+    --font-size-lg: 20px;
+    --font-size-xl: 30px;
+}
+
+h2 { font-size: 24px !important; }
+
+.stButton button,
+.stFormSubmitButton button,
+.stDownloadButton button,
+.stPageLink button {
+    min-height: 40px;
+    padding: 8px 14px !important;
+    font-size: 15px !important;
+    line-height: 1.25 !important;
+}
+
+.stButton button:focus-visible,
+.stFormSubmitButton button:focus-visible,
+.stDownloadButton button:focus-visible,
+.stPageLink button:focus-visible {
+    outline: 3px solid rgba(26, 115, 232, 0.3) !important;
+    outline-offset: 2px !important;
+}
+
+.stDataFrame,
+.stDataEditor {
+    font-size: 14px !important;
+}
+
+.avatar,
+.avatar-sm,
+.avatar-initials {
+    border-width: 2px;
+}
+
+.sb-account-card .avatar,
+.sb-account-card .avatar-initials {
+    width: 72px !important;
+    height: 72px !important;
+}
+
+.sb-account-card .avatar-initials {
+    font-size: 28px !important;
+}
+
+.profile-header {
+    display: flex;
+    align-items: center;
+    gap: 20px;
+}
+
+.profile-identity {
+    min-width: 0;
+}
+
+.profile-header .avatar,
+.profile-header .avatar-initials {
+    width: 112px;
+    height: 112px;
+    flex: 0 0 auto;
+}
+
+.profile-header .avatar-initials {
+    font-size: 36px;
+}
+
+.profile-heading {
+    font-size: 32px !important;
+    overflow-wrap: anywhere;
+}
+
+@media (max-width: 768px) {
+    html, body, [class*="css"] {
+        font-size: var(--font-size-base) !important;
+    }
+
+    h1, .stTitle { font-size: 28px !important; }
+    h2 { font-size: 22px !important; }
+    h3 { font-size: 18px !important; }
+    .section-title { font-size: 18px !important; }
+    .profile-heading { font-size: 28px !important; }
+    .profile-section-title { font-size: 20px; }
+
+    .stButton button,
+    .stFormSubmitButton button,
+    .stDownloadButton button {
+        min-height: 44px;
+        padding: 8px 12px !important;
+        font-size: 15px !important;
+    }
+
+    .profile-header {
+        gap: 16px;
+    }
+
+    .profile-header .avatar,
+    .profile-header .avatar-initials {
+        width: 80px;
+        height: 80px;
+        font-size: 28px;
+    }
+}
+
+@media (max-width: 480px) {
+    .profile-header {
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 12px;
+    }
+
+    .profile-header .avatar,
+    .profile-header .avatar-initials {
+        width: 64px;
+        height: 64px;
+        font-size: 22px;
+    }
+
+    .profile-heading { font-size: 26px !important; }
+    .profile-chucvu { font-size: 18px; }
+    .profile-section-title { font-size: 18px; }
+
+    .stTabs [data-baseweb="tab"] {
+        padding: 8px 10px !important;
+        font-size: 14px !important;
+    }
+}

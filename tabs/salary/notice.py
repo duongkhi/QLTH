@@ -1,13 +1,10 @@
 # Tab Thông báo lương & gửi email (trong trang Quản trị Lương)
 import streamlit as st
-from datetime import datetime
 
 from tabs.salary.utils import (
     _load_salary_data, _get_latest_change, _build_notice_body,
-    _build_notice_detail, _send_salary_email,
-    _fmt_he_so, _fmt_tien,
+    _send_salary_email, _fmt_he_so, _fmt_tien,
 )
-from storage import load_json_from_db, save_json_to_db
 
 
 def _guess_loai(latest: dict) -> str:
@@ -24,59 +21,32 @@ def _guess_loai(latest: dict) -> str:
     return "Khác"
 
 
+def _build_personalized_notice(uid: str, rec: dict, loai: str) -> tuple[str, str]:
+    """Tạo tiêu đề/nội dung chỉ từ dữ liệu của đúng một người nhận."""
+    latest = _get_latest_change(rec)
+    ho_ten = rec.get("ho_va_ten", uid)
+    thang = str(latest.get("thang", ""))
+    nam = str(latest.get("nam", ""))
+    period = f"{thang}/{nam}" if thang or nam else "—"
+    subject = f"[Lương tháng {period}] Thông báo lương của {ho_ten}"
+    body = _build_notice_body(ho_ten, thang, nam, loai, latest)
+    return subject, body
+
+
 def render_notice(ctx):
     """Hiển thị tab Thông báo lương."""
     st.markdown("### 📋 Thông báo lương")
     st.caption("Tạo mẫu thông báo lương theo loại (Biên chế / Hợp đồng / Khác) và gửi email.")
 
-    h_title, h_cfg = st.columns([6, 1])
-    with h_title:
-        st.caption("Tạo mẫu thông báo lương theo loại (Biên chế / Hợp đồng / Khác) và gửi email.")
-    with h_cfg:
-        st.write("")
-        if st.button("⚙️ Cấu hình", key="btn_smtp_config", width='stretch'):
-            st.session_state["smtp_config_open"] = True
-
-    if st.session_state.get("smtp_config_open", False):
-        from storage import load_json_from_db, save_json_to_db
-        smtp_cfg = load_json_from_db("smtp_config") or {}
-        if not isinstance(smtp_cfg, dict):
-            smtp_cfg = {}
-        with st.popover("⚙️ Cấu hình SMTP gửi thông báo lương", width='stretch'):
-            st.markdown("**Cấu hình SMTP**")
-            with st.form("form_smtp_config_popover", clear_on_submit=False):
-                s_c1, s_c2 = st.columns(2)
-                s_server = s_c1.text_input("SMTP Server", value=smtp_cfg.get("smtp_server", ""), key="pop_smtp_server")
-                s_port = s_c2.text_input("Port", value=str(smtp_cfg.get("smtp_port", 587)), key="pop_smtp_port")
-                s_user = s_c1.text_input("Tài khoản SMTP", value=smtp_cfg.get("smtp_user", ""), key="pop_smtp_user")
-                s_pass = s_c2.text_input("Mật khẩu SMTP", type="password", value=smtp_cfg.get("smtp_password", ""), key="pop_smtp_password")
-                s_from = s_c1.text_input("Email gửi từ (From)", value=smtp_cfg.get("smtp_from", smtp_cfg.get("smtp_user", "")), key="pop_smtp_from")
-                st.info("💡 Nếu dùng Gmail, hãy tạo App Password (Mật khẩu ứng dụng) thay vì mật khẩu đăng nhập thường.")
-                pc1, pc2 = st.columns(2)
-                with pc1:
-                    if st.form_submit_button("💾 Lưu", width='stretch'):
-                        new_cfg = {
-                            "smtp_server": (s_server or "").strip(),
-                            "smtp_port": (s_port or "").strip(),
-                            "smtp_user": (s_user or "").strip(),
-                            "smtp_password": (s_pass or "").strip(),
-                            "smtp_from": ((s_from or s_user or "").strip()),
-                        }
-                        if save_json_to_db("smtp_config", new_cfg):
-                            st.success("✅ Đã lưu cấu hình SMTP.")
-                            st.session_state["smtp_config_open"] = False
-                            st.rerun()
-                        else:
-                            st.error("❌ Không lưu được cấu hình SMTP.")
-                with pc2:
-                    if st.form_submit_button("❌ Đóng", width='stretch'):
-                        st.session_state["smtp_config_open"] = False
-                        st.rerun()
-        smtp_cfg = load_json_from_db("smtp_config") or {}
-        if smtp_cfg.get("smtp_server"):
-            st.success(f"✅ Đã cấu hình SMTP: {smtp_cfg.get('smtp_server')} (tài khoản: {smtp_cfg.get('smtp_user')})")
-        else:
-            st.info("Chưa cấu hình SMTP. Hệ thống sẽ chỉ preview nội dung email ra terminal.")
+    from tabs.salary.utils import _load_smtp_config
+    smtp_cfg = _load_smtp_config()
+    if smtp_cfg.get("smtp_server") and smtp_cfg.get("smtp_user") and smtp_cfg.get("smtp_password"):
+        st.success(f"✅ SMTP đã được cấu hình qua Streamlit secrets: {smtp_cfg.get('smtp_server')}")
+    else:
+        st.info(
+            "Chưa cấu hình SMTP trong Streamlit secrets. Hệ thống chỉ xem trước email và sẽ không báo là đã gửi. "
+            "Cần khai báo SMTP_SERVER, SMTP_PORT, SMTP_USER, SMTP_PASSWORD và SMTP_FROM."
+        )
 
     st.markdown("---")
     st.markdown("#### 🔍 Tìm kiếm người nhận")
@@ -183,20 +153,19 @@ def render_notice(ctx):
                 st.info("Không có dữ liệu biến động lương.")
 
         st.markdown("#### 📋 Chọn loại thông báo")
-        loai_selected = st.session_state.get("notice_loai_selected", loai_suggest)
-        loai_col1, loai_col2, loai_col3 = st.columns(3)
-        with loai_col1:
-            if st.checkbox("Biên chế", value=(loai_selected == "Biên chế"), key="cb_loai_bien_che"):
-                loai_selected = "Biên chế"
-                st.session_state["notice_loai_selected"] = "Biên chế"
-        with loai_col2:
-            if st.checkbox("Hợp đồng", value=(loai_selected == "Hợp đồng"), key="cb_loai_hop_dong"):
-                loai_selected = "Hợp đồng"
-                st.session_state["notice_loai_selected"] = "Hợp đồng"
-        with loai_col3:
-            if st.checkbox("Khác", value=(loai_selected == "Khác"), key="cb_loai_khac"):
-                loai_selected = "Khác"
-                st.session_state["notice_loai_selected"] = "Khác"
+        loai_selected = st.radio(
+            "Loại thông báo",
+            options=["Biên chế", "Hợp đồng", "Khác"],
+            index=["Biên chế", "Hợp đồng", "Khác"].index(
+                st.session_state.get("notice_loai_selected", loai_suggest)
+                if st.session_state.get("notice_loai_selected", loai_suggest)
+                in ("Biên chế", "Hợp đồng", "Khác")
+                else loai_suggest
+            ),
+            key="notice_loai_radio",
+            horizontal=True,
+        )
+        st.session_state["notice_loai_selected"] = loai_selected
 
         latest_map = {uid: _get_latest_change(rec) for uid, rec in data.items() if isinstance(rec, dict)}
 
@@ -254,24 +223,43 @@ def render_notice(ctx):
         subject_default = f"[Lương tháng {thang}/{nam if thang or nam else ''}] Thông báo lương của {ho_ten}"
         subject = st.text_input("Tiêu đề email", value=subject_default, key="notice_subject")
         body = st.text_area("Nội dung email (có thể chỉnh sửa)", value=notice_body, height=350, key="notice_body")
+        use_custom_for_single = (
+            len(recv_list) == 1 and recv_list[0].get("uid") == matched_uid
+        )
+        if not use_custom_for_single:
+            st.info(
+                "Khi gửi cho nhóm, hệ thống tự tạo lại tiêu đề và nội dung "
+                "từ dữ liệu của từng cán bộ nhận để tránh gửi nhầm thông tin lương."
+            )
+
         if st.button("📧 Gửi thông báo lương", type="primary", key="btn_send_notice", width='stretch'):
-            if not email:
-                st.error("❌ Cán bộ này chưa có email, không thể gửi thông báo.")
-            elif not recv_list:
-                st.warning("⚠️ Không có người nhận nào trong nhóm đã chọn.")
+            if not recv_list:
+                st.warning("⚠️ Không có cán bộ nhận nào trong nhóm đã chọn.")
             else:
                 sent_count = 0
                 fail_count = 0
                 for r in recv_list:
-                    ok = _send_salary_email(r["email"], subject, body)
+                    if use_custom_for_single:
+                        recipient_subject, recipient_body = subject, body
+                    else:
+                        recipient_rec = data.get(r.get("uid"), {})
+                        if not isinstance(recipient_rec, dict):
+                            fail_count += 1
+                            continue
+                        recipient_subject, recipient_body = _build_personalized_notice(
+                            r["uid"], recipient_rec, loai_selected
+                        )
+                    ok = _send_salary_email(
+                        r["email"], recipient_subject, recipient_body
+                    )
                     if ok:
                         sent_count += 1
                     else:
                         fail_count += 1
                 if sent_count > 0:
-                    st.success(f"✅ Đã gửi thông báo lương cho {sent_count} người.")
+                    st.success(f"✅ Đã gửi thông báo lương cho {sent_count} cán bộ.")
                 if fail_count > 0:
-                    st.error(f"❌ Không gửi được cho {fail_count} người.")
+                    st.error(f"❌ Không gửi được cho {fail_count} cán bộ.")
     else:
         if search_notice_lower:
             st.warning("Không tìm thấy cán bộ nào khớp với từ khóa tìm kiếm.")

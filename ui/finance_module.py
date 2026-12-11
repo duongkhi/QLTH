@@ -55,6 +55,25 @@ def _read_first_page_text(file_bytes: bytes, filename: str) -> str:
         return ""
 
 
+def _read_budget_preview(file_name: str, file_b64: str):
+    """Trả về (DataFrame|None, trạng thái, thông báo) cho file dự toán đã lưu."""
+    if not file_name or not file_b64:
+        return None, "empty", "Chưa có dữ liệu tài chính."
+    try:
+        file_bytes = base64.b64decode(file_b64, validate=True)
+    except Exception:
+        return None, "error", "File dự toán đã lưu bị lỗi mã hóa, không thể đọc."
+
+    extension = file_name.lower().rsplit(".", 1)[-1] if "." in file_name else ""
+    if extension == "pdf":
+        return file_bytes, "pdf", "Dự toán là PDF. Bạn có thể tải xuống để xem."
+    try:
+        dataframe = pd.read_excel(io.BytesIO(file_bytes), sheet_name=0, header=None)
+        return dataframe, "excel", f"Dự toán của đề tài: {file_name}"
+    except Exception:
+        return None, "error", "Không đọc được file dự toán đã lưu của đề tài."
+
+
 def extract_contract_info(text: str) -> dict:
     """Gọi Gemini trích xuất thông tin tổng quan từ trang đầu hợp đồng."""
     if not text or not text.strip():
@@ -202,6 +221,9 @@ def _edit_project_dialog(pid: str, project: dict):
                 "budget_file_name": budget_file_name,
                 "budget_file_b64": budget_file_b64,
             })
+            if not ok:
+                st.error(msg)
+                return
             st.session_state["editing_pid"] = None
             st.session_state["_project_flash"] = msg
             st.rerun()
@@ -345,25 +367,25 @@ def render_finance_module(ctx: UserContext):
 
                 st.markdown("#### 📄 Sheet tổng kinh phí (dự toán tài chính)")
 
-                budget_file_name = p.get("budget_file_name", "")
-                budget_file_b64 = p.get("budget_file_b64", "")
-
-                df_show = None
-                label_show = ""
-
-                if budget_file_name and budget_file_b64:
-                    try:
-                        file_bytes = base64.b64decode(budget_file_b64)
-                        df_show = pd.read_excel(file_bytes, sheet_name=0, header=None)
-                        label_show = f"Dự toán của đề tài: {budget_file_name}"
-                    except Exception:
-                        st.error("Không đọc được file dự toán đã lưu của đề tài.")
+                preview, preview_status, preview_message = _read_budget_preview(
+                    p.get("budget_file_name", ""), p.get("budget_file_b64", "")
+                )
+                if preview_status == "error":
+                    st.error(preview_message)
+                elif preview_status == "empty":
+                    st.info(preview_message)
+                elif preview_status == "pdf":
+                    st.info(preview_message)
+                    st.download_button(
+                        "⬇️ Tải dự toán PDF",
+                        data=preview,
+                        file_name=p.get("budget_file_name", "du_toan.pdf"),
+                        mime="application/pdf",
+                        key=f"budget_pdf_{detail_pid}",
+                    )
                 else:
-                    st.info("Chưa có dữ liệu tài chính.")
-
-                if df_show is not None:
-                    st.caption(label_show)
-                    st.dataframe(df_show, width='stretch', hide_index=True)
+                    st.caption(preview_message)
+                    st.dataframe(preview, width='stretch', hide_index=True)
 
     # =================================================================
     # TAB 2: QUẢN LÝ ĐỀ TÀI (chỉ admin/manager)
@@ -517,7 +539,9 @@ def render_finance_module(ctx: UserContext):
                         with c3:
                             if st.button("🗑️", key=f"del_{pid}",
                                          help="Xóa đề tài", width='stretch'):
-                                delete_single_project(pid)
+                                if not delete_single_project(pid):
+                                    st.error("Không thể lưu thao tác xóa đề tài. Vui lòng thử lại.")
+                                    return
                                 st.session_state["_project_flash"] = f"Đã xóa `{pid}`."
                                 st.rerun()
                         st.markdown('</div>', unsafe_allow_html=True)
@@ -566,10 +590,13 @@ def render_finance_module(ctx: UserContext):
                                 "source": tx_source, "signer": tx_signer,
                                 "payer": tx_payer, "notes": "",
                             }
-                            add_transaction(data)
-                            st.success("Đã thêm chứng từ!")
-                            time.sleep(0.5)
-                            st.rerun()
+                            saved, message = add_transaction(data)
+                            if not saved:
+                                st.error(message)
+                            else:
+                                st.success(message)
+                                time.sleep(0.5)
+                                st.rerun()
 
             st.markdown("### Lịch sử chứng từ")
             if not transactions:
@@ -594,8 +621,10 @@ def render_finance_module(ctx: UserContext):
                         )
                     with c2:
                         if st.button("🗑️", key=f"del_tx_{row['id']}"):
-                            delete_transaction(row["id"])
-                            st.rerun()
+                            if not delete_transaction(row["id"]):
+                                st.error("Không thể lưu thao tác xóa chứng từ.")
+                            else:
+                                st.rerun()
                     st.markdown('</div>', unsafe_allow_html=True)
 
     # =================================================================

@@ -14,6 +14,8 @@ from skill_manager import (
     remove_allowed_user,
     can_use_skill,
     generate_skill_from_request,
+    add_skill_to_user_tree,
+    remove_skill_from_user_tree,
     SKILL_REGISTRY_KEY,
 )
 from user_service import load_auth_config
@@ -149,14 +151,22 @@ def _render_skill_admin(username: str) -> None:
                 btn_col1, btn_col2 = st.columns(2)
                 with btn_col1:
                     if st.button("💾 Lưu quyền", key=f"save_perm_{name}", width='stretch'):
-                        # Tính toán thêm/bớt
                         to_add = [u for u in selected_users if u not in current_users]
                         to_remove = [u for u in current_users if u not in selected_users]
+                        if not update_skill(name, {"allowed_users": list(selected_users)}):
+                            st.error("Không lưu được danh sách người được phép dùng Skill.")
+                            return
+                        failures = []
                         for u in to_add:
-                            add_allowed_user(name, u)
+                            if not add_skill_to_user_tree(u, name):
+                                failures.append(f"Không thêm Skill vào cây của {u}")
                         for u in to_remove:
-                            remove_allowed_user(name, u)
-                        st.success("✅ Đã cập nhật quyền sử dụng.")
+                            if not remove_skill_from_user_tree(u, name):
+                                failures.append(f"Không xóa Skill khỏi cây của {u}")
+                        if failures:
+                            st.error(" | ".join(failures))
+                            return
+                        st.success("✅ Đã cập nhật quyền sử dụng và cây Skill.")
                         st.rerun()
 
                 with btn_col2:

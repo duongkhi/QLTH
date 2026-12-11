@@ -38,13 +38,16 @@ def load_finance_data():
     return projects, disbursements, transactions
 
 
-def save_finance_data(projects=None, disbursements=None, transactions=None):
+def save_finance_data(projects=None, disbursements=None, transactions=None) -> bool:
+    """Lưu các phần được yêu cầu và trả về False nếu bất kỳ phần nào lỗi."""
+    results = []
     if projects is not None:
-        save_json_to_db(KEY_PROJECTS, projects)
+        results.append(save_json_to_db(KEY_PROJECTS, projects))
     if disbursements is not None:
-        save_json_to_db(KEY_DISBURSEMENTS, disbursements)
+        results.append(save_json_to_db(KEY_DISBURSEMENTS, disbursements))
     if transactions is not None:
-        save_json_to_db(KEY_TRANSACTIONS, transactions)
+        results.append(save_json_to_db(KEY_TRANSACTIONS, transactions))
+    return all(results)
 
 
 def format_currency(amount):
@@ -130,6 +133,13 @@ def _read_sheet(xls, sheet_name):
 # =============================================================
 # IMPORT EXCEL (GHI ĐÈ)
 # =============================================================
+def _normalize_project_id(value) -> str:
+    """Chuẩn hóa mã để liên kết hai sheet, không phân biệt hoa/thường."""
+    if pd.isna(value):
+        return ""
+    return str(value).strip().casefold()
+
+
 def validate_and_import_excel(file_bytes, filename):
     name_lower = (filename or "").strip().lower()
     if not any(kw in name_lower for kw in _FILE_NAME_KEYWORDS):
@@ -166,10 +176,26 @@ def validate_and_import_excel(file_bytes, filename):
         c_total  = _find_col(df_dm, "tong kinh phi de tai")
         c_alloc  = _find_col(df_dm, "giao du toan")
         c_actual = _find_col(df_dm, "su dung thuc te")
+        col_pid_gn = _find_col(df_gn, "ma de tai")
+        if not col_pid_gn:
+            return False, "Sheet 'Giai ngan 2026' không có cột 'Ma de tai' để liên kết dữ liệu."
+
+        gn_by_pid = {}
+        for _, gn_row in df_gn.iterrows():
+            norm_pid = _normalize_project_id(gn_row.get(col_pid_gn))
+            if not norm_pid:
+                return False, "Sheet 'Giai ngan 2026' có dòng thiếu mã đề tài."
+            if norm_pid in gn_by_pid:
+                return False, f"Sheet 'Giai ngan 2026' có mã đề tài trùng: {gn_row.get(col_pid_gn)}"
+            gn_by_pid[norm_pid] = gn_row
 
         cum_cols = {}
         for m in range(1, 13):
-            cum_cols[m] = _find_col(df_gn, f"luy ke kinh phi giai ngan den het thang {m} ")
+            cum_cols[m] = _find_col(
+                df_gn,
+                f"luy ke kinh phi giai ngan den het thang {m} ",
+                f"luy ke kinh phi giai ngan den het thang {m}",
+            )
 
         c_before  = _find_col(df_gn, "kinh phi da giai ngan den het thang 12/2025")
         c_saving  = _find_col(df_gn, "kinh phi tiet kiem nam 2026")
@@ -178,16 +204,23 @@ def validate_and_import_excel(file_bytes, filename):
 
         projects = {}
         disbursements = {}
+        seen_norm_pids = set()
 
-        for i, (_, row) in enumerate(df_dm.iterrows()):
+        for _, row in df_dm.iterrows():
             pid_raw = row.get(col_pid)
             if pd.isna(pid_raw):
-                continue
+                return False, "Sheet 'Danh muc de tai' có dòng thiếu mã đề tài."
             pid = str(pid_raw).strip()
-            if not pid or pid.startswith("="):
-                continue
+            norm_pid = _normalize_project_id(pid)
+            if not norm_pid or pid.startswith("="):
+                return False, "Sheet 'Danh muc de tai' có mã đề tài không hợp lệ."
+            if norm_pid in seen_norm_pids:
+                return False, f"Sheet 'Danh muc de tai' có mã đề tài trùng: {pid}"
+            seen_norm_pids.add(norm_pid)
 
-            row_gn = df_gn.iloc[i] if i < len(df_gn) else pd.Series(dtype=object)
+            row_gn = gn_by_pid.get(norm_pid)
+            if row_gn is None:
+                return False, f"Thiếu dữ liệu giải ngân cho đề tài: {pid}"
 
             projects[pid] = {
                 "id": pid,
@@ -218,8 +251,12 @@ def validate_and_import_excel(file_bytes, filename):
 
         if not projects:
             return False, "Không tìm thấy đề tài nào trong file Excel."
+        unknown_pids = sorted(set(gn_by_pid) - seen_norm_pids)
+        if unknown_pids:
+            return False, f"Sheet giải ngân có mã không tồn tại trong danh mục: {', '.join(unknown_pids)}"
 
-        save_finance_data(projects=projects, disbursements=disbursements)
+        if not save_finance_data(projects=projects, disbursements=disbursements):
+            return False, "Không thể lưu đủ dữ liệu đề tài/giải ngân. Vui lòng thử lại."
         return True, f"✅ Đã ghi đè thành công {len(projects)} đề tài!"
 
     except Exception as e:
@@ -248,7 +285,8 @@ def add_single_project(pid, name, pi, group, budget,
         "settled_before_2025": 0, "saving_2026": 0,
         "cumulative": {}, "settled_2026": 0, "last_settlement_date": "",
     }
-    save_finance_data(projects=projects, disbursements=disbs)
+    if not save_finance_data(projects=projects, disbursements=disbs):
+        return False, "Không thể lưu đề tài mới. Vui lòng thử lại."
     return True, "Đã thêm đề tài."
 
 
@@ -258,8 +296,7 @@ def delete_single_project(pid):
         del projects[pid]
         if pid in disbs:
             del disbs[pid]
-        save_finance_data(projects=projects, disbursements=disbs)
-        return True
+        return save_finance_data(projects=projects, disbursements=disbs)
     return False
 
 
@@ -291,7 +328,8 @@ def update_single_project(pid, patch: dict):
             changed = True
 
     if changed:
-        save_finance_data(projects=projects, disbursements=disbs)
+        if not save_finance_data(projects=projects, disbursements=disbs):
+            return False, "Không thể lưu thay đổi đề tài. Vui lòng thử lại."
         return True, "✅ Đã cập nhật đề tài."
     return True, "ℹ️ Không có thay đổi nào."
 
@@ -303,15 +341,15 @@ def add_transaction(tx_data):
     _, _, transactions = load_finance_data()
     tx_data["id"] = f"TX_{int(time.time())}"
     transactions.append(tx_data)
-    save_finance_data(transactions=transactions)
+    if not save_finance_data(transactions=transactions):
+        return False, "Không thể lưu chứng từ. Vui lòng thử lại."
     return True, "Đã lưu chứng từ."
 
 
 def delete_transaction(tx_id):
     _, _, transactions = load_finance_data()
     new_txs = [tx for tx in transactions if tx["id"] != tx_id]
-    save_finance_data(transactions=new_txs)
-    return True
+    return save_finance_data(transactions=new_txs)
 
 
 def get_transactions_by_project(project_id):
