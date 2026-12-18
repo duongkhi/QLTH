@@ -42,3 +42,5 @@ E501 = []
 
 [tool.ruff.isort]
 known-first-party = ["supabase_adapter", "config", "storage", "security", "profile_service", "chat_agent", "user_service", "finance_service", "journal_service", "skill_manager", "nvidia_client", "ai_client", "finance_agent", "tool_registry", "docx_utils", "name_mapping", "form_templates", "knowledge_service"]
+[tool.vercel]
+entrypoint = "api.chat:app"
