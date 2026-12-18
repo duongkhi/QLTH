@@ -1,3 +1,4 @@
+# tests/test_ui_refinements.py
 from pathlib import Path
 
 from streamlit.testing.v1 import AppTest

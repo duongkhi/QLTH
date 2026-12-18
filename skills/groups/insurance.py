@@ -1,3 +1,4 @@
+# skills/groups/insurance.py
 # Nhóm Skill: Bảo hiểm
 
 SKILL_LIST = [

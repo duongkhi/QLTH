@@ -111,6 +111,8 @@ def sync_publications_index(profile_key, profile_data):
             "index_type": index_type,
             "quartile": quartile,
             "document_type": doc_type,
+            "first_author": bool(p.get("tac_gia_chinh", False)),
+            "corresponding_author": bool(p.get("tac_gia_lien_he", False)),
             "internal_authors": [],
             "units": [],
         }
@@ -129,7 +131,8 @@ def sync_publications_index(profile_key, profile_data):
                 existing["units"] = unit_list
             # Cập nhật thông tin chi tiết nếu bản mới đầy đủ hơn
             for field in ("title", "authors", "source_title", "doi", "issn",
-                          "index_type", "quartile", "document_type"):
+                          "index_type", "quartile", "document_type",
+                          "first_author", "corresponding_author"):
                 if not existing.get(field) and p.get(field):
                     existing[field] = str(p.get(field, "")).strip()
             if not existing.get("year") and p.get("year"):

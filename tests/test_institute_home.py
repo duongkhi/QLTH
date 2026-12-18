@@ -1,3 +1,4 @@
+# tests/test_institute_home.py
 from streamlit.testing.v1 import AppTest
 
 import ui.institute_home as institute_home

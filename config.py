@@ -20,7 +20,7 @@ CHAT_MODELS_TO_TRY = ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-
 
 FORM_TEMPLATE_PREFIX = "_form_template_"
 FORM_TEMPLATE_INDEX = "_form_template_index"
-META_KEYS = {"auth_config", "name_mapping", FORM_TEMPLATE_INDEX, "ai_settings", "hermes_skills_registry", "journal_quality_catalog", "publications_index"}
+META_KEYS = {"auth_config", "name_mapping", FORM_TEMPLATE_INDEX, "ai_settings", "hermes_skills_registry", "journal_quality_catalog", "publications_index", "institute_info"}
 
 # Các tiền tố key hệ thống trên Supabase (không phải hồ sơ cá nhân)
 SYSTEM_KEY_PREFIXES = (
@@ -126,21 +126,21 @@ def init_session_state():
 # ============================================================
 PAGE_PERMISSIONS = {
     "admin": [
-        "profile", "salary", "finance",
+        "profile", "profile_list", "salary", "finance",
         "user_admin", "workspace", "journal_admin", "data_management",
-        "settings",
+        "settings", "institute_admin", "document_upload",
     ],
     "manager": [
-        "profile", "settings", "journal_admin",
+        "profile", "profile_list", "settings", "journal_admin", "institute_admin", "document_upload",
     ],
     "ke_toan": [
         "salary",
     ],
     "user": [
-        "profile", "settings",
+        "profile", "profile_list", "settings",
     ],
     "guest": [
-        "institute_home", "profile",
+        "institute_home", "profile", "profile_list",
     ],
 }
 

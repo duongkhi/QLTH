@@ -1,3 +1,4 @@
+# test_speed.py
 import os, time, json, urllib.request, tomllib
 
 # 1. Tìm và nạp key từ .streamlit/secrets.toml hoặc secret.toml

@@ -8,45 +8,46 @@
 /* ---------- Theme variables ---------- */
 :root {
     /* Light mode (mặc định) */
-    --color-primary: #1a73e8;
-    --color-primary-hover: #1557b0;
-    --color-primary-light: #e8f0fe;
-    --color-primary-dark: #0d47a1;
+    --color-primary: #0F4C81;
+    --color-primary-hover: #1E3A8A;
+    --color-primary-light: #EFF6FF;
+    --color-primary-dark: #092a4d;
+    --color-accent: #2563EB;
 
-    --color-secondary: #6c757d;
+    --color-secondary: #475569;
     --color-success: #198754;
     --color-warning: #ffc107;
     --color-danger: #dc3545;
     --color-info: #0dcaf0;
 
-    --color-bg-body: #ffffff;
-    --color-bg-secondary: #f8f9fa;
-    --color-bg-card: #ffffff;
-    --color-bg-hover: #f1f3f5;
+    --color-bg-body: #F1F5F9;
+    --color-bg-secondary: #FFFFFF;
+    --color-bg-card: #FFFFFF;
+    --color-bg-hover: #F8FAFC;
 
-    --color-text-main: #212529;
-    --color-text-muted: #6c757d;
-    --color-text-light: #adb5bd;
+    --color-text-main: #0F172A;
+    --color-text-muted: #64748B;
+    --color-text-light: #94a3b8;
     --color-text-inverse: #ffffff;
 
-    --color-border: #dee2e6;
-    --color-border-dark: #adb5bd;
-    --color-border-focus: #1a73e8;
+    --color-border: #E2E8F0;
+    --color-border-dark: #CBD5E1;
+    --color-border-focus: #2563EB;
 
-    --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.06);
-    --shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
-    --shadow-lg: 0 4px 16px rgba(0, 0, 0, 0.12);
-    --shadow-xl: 0 8px 24px rgba(0, 0, 0, 0.16);
+    --shadow-sm: 0 1px 3px rgba(15, 23, 42, 0.04);
+    --shadow: 0 2px 8px -2px rgba(15, 23, 42, 0.06);
+    --shadow-lg: 0 4px 16px -4px rgba(15, 23, 42, 0.1);
+    --shadow-xl: 0 8px 24px -6px rgba(15, 23, 42, 0.14);
 
     --radius: 8px;
     --radius-lg: 12px;
     --radius-pill: 9999px;
 
-    --font-size-base: 15px;
-    --font-size-sm: 13px;
+    --font-size-base: 17px;
+    --font-size-sm: 14px;
     --font-size-xs: 12px;
-    --font-size-lg: 17px;
-    --font-size-xl: 20px;
+    --font-size-lg: 19px;
+    --font-size-xl: 23px;
 
     --spacing-xs: 0.4rem;
     --spacing-sm: 0.75rem;
@@ -64,10 +65,10 @@
 
 /* ---------- Dark mode ---------- */
 [data-theme="dark"] {
-    --color-primary: #4d96ff;
-    --color-primary-hover: #75aaff;
-    --color-primary-light: #1a3366;
-    --color-primary-dark: #66a3ff;
+    --color-primary: #2a6fa5;
+    --color-primary-hover: #4a90c2;
+    --color-primary-light: #1e3a5f;
+    --color-primary-dark: #3d7fae;
 
     --color-secondary: #8a94a6;
     --color-success: #34d399;
@@ -96,9 +97,14 @@
 }
 
 /* ---------- Base reset ---------- */
-html, body, [class*="css"] {
+html, body {
     font-size: var(--font-size-base) !important;
     color: var(--color-text-main) !important;
+    line-height: var(--line-height-normal) !important;
+}
+
+[class*="css"] {
+    font-size: var(--font-size-base) !important;
     line-height: var(--line-height-normal) !important;
 }
 
@@ -339,8 +345,8 @@ tr:hover {
 
 /* ---------- Avatar ---------- */
 .avatar {
-    width: 112px;
-    height: 112px;
+    width: 80px;
+    height: 80px;
     border-radius: 50%;
     object-fit: cover;
     border: 3px solid var(--color-primary);
@@ -348,8 +354,8 @@ tr:hover {
 }
 
 .avatar-sm {
-    width: 72px;
-    height: 72px;
+    width: 56px;
+    height: 56px;
     border-radius: 50%;
     object-fit: cover;
     border: 3px solid var(--color-primary);
@@ -357,15 +363,15 @@ tr:hover {
 }
 
 .avatar-initials {
-    width: 112px;
-    height: 112px;
+    width: 80px;
+    height: 80px;
     border-radius: 50%;
     background: linear-gradient(135deg, var(--color-primary), #7c3aed);
     display: flex;
     align-items: center;
     justify-content: center;
     color: #fff;
-    font-size: 40px;
+    font-size: 28px;
     font-weight: 700;
     letter-spacing: 1px;
     border: 3px solid rgba(255, 255, 255, 0.3);
@@ -373,9 +379,9 @@ tr:hover {
 }
 
 .avatar-initials-sm {
-    width: 72px;
-    height: 72px;
-    font-size: 26px;
+    width: 56px;
+    height: 56px;
+    font-size: 20px;
 }
 
 /* ---------- Utility classes ---------- */
@@ -689,18 +695,18 @@ header {visibility: hidden;}
 
 /* Sections */
 .sb-section {
-    margin-bottom: var(--spacing-md);
-    padding: var(--spacing-sm) 0;
+    margin-bottom: var(--spacing-sm);
+    padding: 4px 0;
 }
 
 .sb-section-title {
-    font-size: var(--font-size-sm);
+    font-size: 13px;
     font-weight: 700;
     letter-spacing: 0.6px;
     text-transform: uppercase;
     color: var(--color-text-light);
     margin-bottom: var(--spacing-sm);
-    padding: 0 var(--spacing-sm);
+    padding: 0 4px;
     display: flex;
     align-items: center;
     gap: 6px;
@@ -709,7 +715,7 @@ header {visibility: hidden;}
 .sb-divider {
     border: none;
     border-top: 1px solid var(--color-border);
-    margin: var(--spacing-sm) 0;
+    margin: 6px 0;
 }
 
 /* Account card */
@@ -717,8 +723,8 @@ header {visibility: hidden;}
     background: var(--color-bg-card);
     border: 1px solid var(--color-border);
     border-radius: var(--radius-lg);
-    padding: var(--spacing-sm);
-    margin: 0 auto var(--spacing-md) auto !important;
+    padding: 8px;
+    margin: 0 auto 12px auto !important;
     box-shadow: var(--shadow-sm);
     text-align: center;
     width: 100% !important;
@@ -727,8 +733,8 @@ header {visibility: hidden;}
 }
 
 .sb-account-card .avatar {
-    width: 88px !important;
-    height: 88px !important;
+    width: 64px !important;
+    height: 64px !important;
     margin-left: auto !important;
     margin-right: auto !important;
     margin-bottom: var(--spacing-sm) !important;
@@ -737,9 +743,9 @@ header {visibility: hidden;}
 }
 
 .sb-account-card .avatar-initials {
-    width: 88px !important;
-    height: 88px !important;
-    font-size: 32px !important;
+    width: 64px !important;
+    height: 64px !important;
+    font-size: 24px !important;
     margin-left: auto !important;
     margin-right: auto !important;
     margin-bottom: var(--spacing-sm) !important;
@@ -752,7 +758,7 @@ header {visibility: hidden;}
     font-weight: 700;
     font-size: var(--font-size-base);
     color: var(--color-text-main) !important;
-    margin: 4px 0 2px 0 !important;
+    margin: 2px 0 1px 0 !important;
     line-height: var(--line-height-tight);
     text-align: center;
     display: block !important;
@@ -804,7 +810,7 @@ header {visibility: hidden;}
 .sb-container .stFormSubmitButton button {
     width: 100% !important;
     font-size: var(--font-size-sm) !important;
-    padding: 9px 12px !important;
+    padding: 8px 12px !important;
     border-radius: var(--radius) !important;
     text-align: left !important;
     justify-content: flex-start !important;
@@ -813,6 +819,7 @@ header {visibility: hidden;}
     color: var(--color-text-main) !important;
     border: 1px solid var(--color-border) !important;
     box-shadow: none !important;
+    margin-bottom: 6px !important;
 }
 
 .sb-container .stButton button:hover,
@@ -847,6 +854,8 @@ header {visibility: hidden;}
     border: 1px solid var(--color-border) !important;
     border-radius: var(--radius-lg) !important;
     box-shadow: var(--shadow) !important;
+    margin-bottom: 10px !important;
+    padding: 10px !important;
 }
 
 /* Mobile: ẩn sidebar mặc định */
@@ -946,26 +955,229 @@ header {visibility: hidden;}
 /* End of profile CSS */
 
 /* ==========================================================================
+   SHARED COMPONENTS — bộ component dùng chung toàn bộ trang
+   Hero banner, card, chip, pub-card, group-card, pagination, section-title
+   ========================================================================== */
+
+/* Section title dùng chung */
+.ui-section-title {
+    font-size: var(--font-size-lg);
+    font-weight: 700;
+    color: var(--color-text-main);
+    margin: var(--spacing-lg) 0 var(--spacing-sm) 0;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+/* Hero banner dùng cho trang giới thiệu */
+.ui-hero, .ui-hero *, .ui-hero h1, .ui-hero div, .ui-hero span, .ui-hero p, .ui-hero a {
+    color: #FFFFFF !important;
+}
+.ui-hero {
+    background: linear-gradient(135deg, #0F4C81 0%, #1E3A8A 100%);
+    padding: 40px 36px;
+    border-radius: 14px;
+    margin-bottom: 24px;
+    text-align: center;
+    box-shadow: 0 10px 25px -5px rgba(15, 76, 129, 0.3);
+}
+.ui-hero h1 {
+    margin: 0 0 16px 0 !important;
+    font-size: 76px !important;
+    font-weight: 900 !important;
+    letter-spacing: 0.5px !important;
+    line-height: 1.15 !important;
+    text-shadow: 0 4px 16px rgba(0,0,0,0.45) !important;
+}
+.ui-hero .sub {
+    margin: 0 0 8px 0;
+    font-size: var(--font-size-lg) !important;
+    opacity: 0.95;
+}
+.ui-hero .tagline {
+    margin: 0;
+    font-size: var(--font-size-sm) !important;
+    opacity: 0.85;
+    font-style: italic;
+}
+
+/* Card thông tin dùng chung */
+.ui-card {
+    border: 1px solid #E2E8F0;
+    border-radius: 12px;
+    padding: 20px;
+    margin-bottom: var(--spacing-md);
+    background: #FFFFFF;
+    box-shadow: 0 2px 8px rgba(15, 23, 42, 0.06);
+}
+.ui-card h3, .ui-card h4 {
+    margin: 0 0 8px 0;
+    font-size: var(--font-size-lg);
+    color: var(--color-primary);
+}
+.ui-card .muted {
+    color: #64748B;
+    font-size: var(--font-size-sm);
+    margin: 2px 0;
+}
+.ui-card .desc {
+    margin: 4px 0 0 0;
+    color: #334155;
+    line-height: var(--line-height-relaxed);
+}
+
+/* Card nhóm nghiên cứu (3 cột) */
+.ui-group-card {
+    border: 1px solid #E2E8F0;
+    border-radius: 12px;
+    padding: 20px;
+    height: 100%;
+    background: #FFFFFF;
+    box-shadow: 0 2px 8px rgba(15, 23, 42, 0.06);
+    display: flex;
+    flex-direction: column;
+}
+.ui-group-card .group-title {
+    font-size: var(--font-size-base);
+    font-weight: 700;
+    color: var(--color-primary);
+    margin: 0 0 6px 0;
+    line-height: 1.3;
+}
+.ui-group-card .group-desc {
+    font-size: var(--font-size-sm);
+    color: var(--color-text-muted);
+    line-height: 1.45;
+    margin: 0;
+}
+
+/* Card công trình khoa học */
+.ui-pub-card {
+    border: 1px solid #e8edf3;
+    border-left: 4px solid #9db6c9;
+    border-radius: var(--radius);
+    padding: var(--spacing-sm) var(--spacing-md);
+    margin-bottom: var(--spacing-sm);
+    background: var(--color-bg-card);
+    box-shadow: var(--shadow-sm);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+.ui-pub-card .pub-header {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+}
+.ui-pub-card .pub-stt {
+    font-size: var(--font-size-xs);
+    font-weight: 800;
+    color: var(--color-text-light);
+    min-width: 24px;
+    text-align: center;
+}
+.ui-pub-card .pub-title {
+    font-size: var(--font-size-base);
+    font-weight: 700;
+    color: var(--color-text-main);
+    line-height: 1.35;
+    margin: 0;
+    flex: 1;
+}
+.ui-pub-card .pub-meta {
+    display: flex;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin-top: 2px;
+}
+.ui-pub-card .meta-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: var(--font-size-xs);
+    padding: 2px 8px;
+    border-radius: var(--radius-pill);
+    color: var(--color-text-main);
+    background: var(--color-bg-secondary);
+    border: 1px solid var(--color-border);
+    white-space: nowrap;
+}
+.ui-pub-card .meta-chip .dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+}
+.ui-chip-q1 .dot { background: #10b981; }
+.ui-chip-q2 .dot { background: #3b82f6; }
+.ui-chip-q3 .dot { background: #f59e0b; }
+.ui-chip-q4 .dot { background: #ef4444; }
+.ui-chip-conference .dot { background: #8b5cf6; }
+.ui-chip-domestic .dot { background: #64748b; }
+.ui-chip-other .dot { background: #94a3b8; }
+
+.ui-pub-card .pub-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-top: 4px;
+    flex-wrap: wrap;
+}
+.ui-pub-card .pub-donvi {
+    font-size: var(--font-size-xs);
+    color: var(--color-primary);
+    font-weight: 600;
+}
+.ui-pub-card .pub-tacgia {
+    font-size: var(--font-size-sm);
+    color: var(--color-text-muted);
+}
+.ui-pub-card .pub-doi {
+    font-size: var(--font-size-xs);
+    color: var(--color-primary);
+    text-decoration: none;
+}
+.ui-pub-card .pub-doi:hover {
+    text-decoration: underline;
+}
+
+/* Pagination dùng chung */
+.ui-pagination {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    margin-top: var(--spacing-md);
+}
+.ui-pagination .page-info {
+    font-size: var(--font-size-sm);
+    color: var(--color-text-muted);
+}
+
+/* End of shared components */
+
+/* ==========================================================================
    UI REFINEMENTS — nguồn duy nhất cho typography responsive
    Đặt cuối tệp để thay các giá trị cũ mà không thay đổi luồng ứng dụng.
    ========================================================================== */
 :root {
-    --font-size-base: 16px;
-    --font-size-sm: 14px;
-    --font-size-xs: 13px;
-    --font-size-lg: 20px;
-    --font-size-xl: 30px;
+    --font-size-base: 14px;
+    --font-size-sm: 12px;
+    --font-size-xs: 11px;
+    --font-size-lg: 18px;
+    --font-size-xl: 26px;
 }
 
-h2 { font-size: 24px !important; }
+h2 { font-size: 22px !important; }
 
 .stButton button,
 .stFormSubmitButton button,
 .stDownloadButton button,
 .stPageLink button {
-    min-height: 40px;
-    padding: 8px 14px !important;
-    font-size: 15px !important;
+    min-height: 36px;
+    padding: 6px 12px !important;
+    font-size: 14px !important;
     line-height: 1.25 !important;
 }
 
@@ -973,13 +1185,13 @@ h2 { font-size: 24px !important; }
 .stFormSubmitButton button:focus-visible,
 .stDownloadButton button:focus-visible,
 .stPageLink button:focus-visible {
-    outline: 3px solid rgba(26, 115, 232, 0.3) !important;
+    outline: 3px solid rgba(15, 76, 129, 0.3) !important;
     outline-offset: 2px !important;
 }
 
 .stDataFrame,
 .stDataEditor {
-    font-size: 14px !important;
+    font-size: 13px !important;
 }
 
 .avatar,
@@ -990,18 +1202,18 @@ h2 { font-size: 24px !important; }
 
 .sb-account-card .avatar,
 .sb-account-card .avatar-initials {
-    width: 72px !important;
-    height: 72px !important;
+    width: 64px !important;
+    height: 64px !important;
 }
 
 .sb-account-card .avatar-initials {
-    font-size: 28px !important;
+    font-size: 24px !important;
 }
 
 .profile-header {
     display: flex;
     align-items: center;
-    gap: 20px;
+    gap: 16px;
 }
 
 .profile-identity {
@@ -1010,17 +1222,17 @@ h2 { font-size: 24px !important; }
 
 .profile-header .avatar,
 .profile-header .avatar-initials {
-    width: 112px;
-    height: 112px;
+    width: 80px;
+    height: 80px;
     flex: 0 0 auto;
 }
 
 .profile-header .avatar-initials {
-    font-size: 36px;
+    font-size: 30px;
 }
 
 .profile-heading {
-    font-size: 32px !important;
+    font-size: 28px !important;
     overflow-wrap: anywhere;
 }
 
@@ -1029,30 +1241,30 @@ h2 { font-size: 24px !important; }
         font-size: var(--font-size-base) !important;
     }
 
-    h1, .stTitle { font-size: 28px !important; }
-    h2 { font-size: 22px !important; }
-    h3 { font-size: 18px !important; }
-    .section-title { font-size: 18px !important; }
-    .profile-heading { font-size: 28px !important; }
-    .profile-section-title { font-size: 20px; }
+    h1, .stTitle { font-size: 26px !important; }
+    h2 { font-size: 20px !important; }
+    h3 { font-size: 17px !important; }
+    .section-title { font-size: 17px !important; }
+    .profile-heading { font-size: 24px !important; }
+    .profile-section-title { font-size: 18px; }
 
     .stButton button,
     .stFormSubmitButton button,
     .stDownloadButton button {
-        min-height: 44px;
-        padding: 8px 12px !important;
-        font-size: 15px !important;
+        min-height: 40px;
+        padding: 6px 10px !important;
+        font-size: 14px !important;
     }
 
     .profile-header {
-        gap: 16px;
+        gap: 12px;
     }
 
     .profile-header .avatar,
     .profile-header .avatar-initials {
-        width: 80px;
-        height: 80px;
-        font-size: 28px;
+        width: 64px;
+        height: 64px;
+        font-size: 24px;
     }
 }
 
@@ -1070,12 +1282,48 @@ h2 { font-size: 24px !important; }
         font-size: 22px;
     }
 
-    .profile-heading { font-size: 26px !important; }
-    .profile-chucvu { font-size: 18px; }
-    .profile-section-title { font-size: 18px; }
+    .profile-heading { font-size: 24px !important; }
+    .profile-chucvu { font-size: 17px; }
+    .profile-section-title { font-size: 17px; }
 
     .stTabs [data-baseweb="tab"] {
-        padding: 8px 10px !important;
-        font-size: 14px !important;
+        padding: 7px 9px !important;
+        font-size: 13px !important;
+    }
+}
+
+/* ==========================================================================
+   MULTI-DISPLAY RESPONSIVE MEDIA QUERIES (Unified Style System)
+   ========================================================================== */
+
+/* 1. Large 2K / 4K Desktop Displays (>= 1441px) */
+@media (min-width: 1441px) {
+    :root {
+        --font-size-base: 18px;
+    }
+    .block-container {
+        padding-left: 2rem !important;
+        padding-right: 2rem !important;
+    }
+}
+
+/* 2. Standard Full HD / Laptops (1024px - 1440px) */
+@media (min-width: 1024px) and (max-width: 1440px) {
+    :root {
+        --font-size-base: 17px;
+    }
+}
+
+/* 3. Tablets & Small Laptops (769px - 1023px) */
+@media (min-width: 769px) and (max-width: 1023px) {
+    :root {
+        --font-size-base: 16px;
+    }
+}
+
+/* 4. Mobile Devices & Small Tablets (<= 768px) */
+@media (max-width: 768px) {
+    :root {
+        --font-size-base: 15px;
     }
 }

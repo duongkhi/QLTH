@@ -1,3 +1,4 @@
+# tabs/salary/notice.py
 # Tab Thông báo lương & gửi email (trong trang Quản trị Lương)
 import streamlit as st
 

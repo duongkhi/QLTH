@@ -1,3 +1,4 @@
+# ui/user_admin_ui.py
 import json
 import streamlit as st
 from config import UserContext, SYSTEM_TOOLS, DON_VI_PHONG_DANH_SACH, DON_VI_CONG_TAC_VIEN, DON_VI_CONG_TAC_TONG
@@ -416,7 +417,7 @@ def render_user_admin_page(ctx: UserContext):
             missing_fields.append("Mật khẩu ≥ 4 ký tự")
         if missing_fields:
             st.markdown(
-                '<div style="color:#dc2626;font-weight:bold;font-size:0.9rem;margin-top:4px;">'
+                '<div style="color:#dc2626 !important;font-weight:bold;font-size:0.9rem !important;margin-top:4px;">'
                 '⚠️ Cần điền đầy đủ: ' + ", ".join(missing_fields) + "</div>",
                 unsafe_allow_html=True,
             )
@@ -560,9 +561,9 @@ def render_user_admin_page(ctx: UserContext):
         c_av, c_info = st.columns([0.9, 4.2], vertical_alignment="center")
         with c_av:
             if avatar_b64:
-                st.markdown(f'<img src="data:image/png;base64,{avatar_b64}" style="width:72px;height:72px;border-radius:50%;object-fit:cover;" />', unsafe_allow_html=True)
+                st.markdown(f'<img src="data:image/png;base64,{avatar_b64}" style="width:72px !important;height:72px !important;border-radius:50% !important;object-fit:cover;" />', unsafe_allow_html=True)
             else:
-                st.markdown(f'<div style="width:72px;height:72px;border-radius:50%;background:#f3f4f6;display:flex;align-items:center;justify-content:center;font-size:34px;color:{default_color};">{default_icon}</div>', unsafe_allow_html=True)
+                st.markdown(f'<div style="width:72px !important;height:72px !important;border-radius:50% !important;background:#f3f4f6;display:flex;align-items:center;justify-content:center;font-size:34px !important;color:{default_color} !important;">{default_icon}</div>', unsafe_allow_html=True)
         with c_info:
             st.markdown(f"**{display_name}**")
             st.caption(f"@{uname} · {user_role.upper()}")

@@ -1,3 +1,4 @@
+# skills/groups/salary.py
 # Nhóm Skill: Lương
 
 SKILL_LIST = [

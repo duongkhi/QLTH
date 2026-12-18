@@ -1,3 +1,4 @@
+# tests/test_ai_regressions.py
 from types import SimpleNamespace
 
 import ai_client

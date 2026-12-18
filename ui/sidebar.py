@@ -4,8 +4,11 @@
 import streamlit as st
 from config import UserContext, PAGE_PERMISSIONS, DEFAULT_PAGE_BY_ROLE
 from ui.local_session import clear_local_session
-from storage import load_user_profile
+from storage import load_user_profile, write_system_log
 from ui.chat_ui import render_chat_section
+from security import verify_password
+from user_service import load_auth_config, compute_allowed_profiles
+from name_mapping import sync_name_mapping
 
 
 def _render_avatar(username: str | None, role: str, profile_key: str | None = None):
@@ -74,16 +77,38 @@ def _render_account_card(ctx: UserContext):
     st.markdown("</div>", unsafe_allow_html=True)
 
 
-def _render_auth_actions():
-    """Hiển thị các hành động khi chưa đăng nhập."""
-    if st.button("🔐 Đăng nhập", type="primary", key="btn_sidebar_login", width='stretch'):
-        st.session_state.show_login_panel = not st.session_state.get("show_login_panel", False)
-        st.rerun()
-
-    if st.session_state.get("show_login_panel", False):
-        with st.container(border=True):
-            from ui.auth_ui import render_auth_screen
-            render_auth_screen()
+def _render_auth_actions() -> None:
+    """Hiển thị form đăng nhập trực tiếp trong sidebar (3 hàng: user, pass, nút sign in)."""
+    st.markdown('<div style="height:4px;"></div>', unsafe_allow_html=True)
+    with st.form("sidebar_login_form", clear_on_submit=False):
+        u = st.text_input("Tên đăng nhập", key="sidebar_login_u", placeholder="Tên đăng nhập")
+        p = st.text_input("Mật khẩu", type="password", key="sidebar_login_p", placeholder="Mật khẩu")
+        submitted = st.form_submit_button("🔐 Đăng nhập", type="primary", width='stretch')
+        if submitted:
+            try:
+                auth_config = load_auth_config()
+            except Exception:
+                auth_config = {"users": {}}
+                st.error("⚠️ Không kết nối được cơ sở dữ liệu. Vui lòng kiểm tra mạng và thử lại.")
+                return
+            rec = auth_config.get("users", {}).get(u)
+            if rec and verify_password(p, rec.get("password_hash", "")):
+                st.session_state.update({
+                    "logged_in": True, "username": u,
+                    "last_username": u, "chat_history": [],
+                    "auth_mode": "login", "active_module": "admin",
+                    "_pending_profile_update": None,
+                })
+                clear_local_session()
+                sync_name_mapping(compute_allowed_profiles(rec))
+                write_system_log(u, "Đăng nhập", "OK")
+                st.rerun()
+            else:
+                st.session_state.last_username = u
+                write_system_log(u or "Ẩn danh", "Login failed", "Thất bại")
+                st.error("Sai tài khoản hoặc mật khẩu!")
+    st.markdown('<div style="height:4px;"></div>', unsafe_allow_html=True)
+    st.caption("Chưa có tài khoản? Liên hệ Admin để đăng ký.")
 
 
 def _render_logged_in_actions(ctx: UserContext):
@@ -117,33 +142,33 @@ def _render_logged_in_actions(ctx: UserContext):
 def _render_explore_navigation():
     """Điều hướng công khai dùng chung cho Guest và người đã đăng nhập."""
     current_mode = st.session_state.get("view_mode", "institute_home")
-    if st.button(
-        "🏛️ Trang giới thiệu",
-        key="nav_institute_home",
-        type="primary" if current_mode == "institute_home" else "secondary",
-        width="stretch",
-    ):
-        st.session_state.view_mode = "institute_home"
-        st.rerun()
-
-    if st.button(
-        "👤 Hồ sơ cán bộ",
-        key="nav_public_profile",
-        type="primary" if current_mode == "public_profile" else "secondary",
-        width="stretch",
-    ):
-        if not st.session_state.get("viewing_profile"):
-            profiles = st.session_state.get("all_profiles_cache", [])
-            st.session_state.viewing_profile = profiles[0] if profiles else ""
-        st.session_state.view_mode = "public_profile"
-        st.rerun()
+    col1, col2 = st.columns(2)
+    with col1:
+        if st.button(
+            "🏛️ Trang chủ Viện",
+            key="nav_institute_home",
+            type="primary" if current_mode == "institute_home" else "secondary",
+            use_container_width=True,
+        ):
+            st.session_state.view_mode = "institute_home"
+            st.rerun()
+    with col2:
+        if st.button(
+            "👤 Danh sách cán bộ",
+            key="nav_public_profile",
+            type="primary" if current_mode == "profile_list" else "secondary",
+            use_container_width=True,
+        ):
+            st.session_state.view_mode = "profile_list"
+            st.session_state.viewing_profile = ""
+            st.rerun()
 
 
 def _render_admin_tools(ctx: UserContext):
-    """Hiển thị nhóm công cụ quản trị (admin/manager)."""
-    st.markdown('<div class="sb-section-title">🛠️ Công cụ quản trị</div>', unsafe_allow_html=True)
-
+    """Hiển thị nhóm công cụ quản trị (admin/manager) gọn gàng trong expander, lưới 2 cột."""
     admin_buttons = [
+        ("🏛️ Quản lý thông tin Viện", "institute_admin"),
+        ("📤 Tải lên tài liệu", "document_upload"),
         ("💰 Quản trị kế toán", "workspace"),
         ("💰 Quản trị lương", "salary"),
         ("📦 Sản phẩm khoa học", "journal_admin"),
@@ -156,26 +181,32 @@ def _render_admin_tools(ctx: UserContext):
 
     allowed_tools = ctx.allowed_tools or []
     MODE_TO_TOOL = {
+        "institute_admin": "institute_admin",
+        "document_upload": "document_upload",
         "workspace": "workspace",
         "salary": "salary",
         "journal_admin": "journal_admin",
         "data_management": "data_management",
         "user_admin": "user_admin",
     }
-    for label, mode in admin_buttons:
-        # Nút Sản phẩm khoa học (journal_admin) luôn hiển thị cho tất cả người dùng đã đăng nhập
-        if mode == "journal_admin":
-            pass  # Luôn hiển thị
-        # Admin luôn thấy tất cả nút quản trị; các role khác lọc theo allowed_tools
-        elif ctx.role != "admin":
-            tool = MODE_TO_TOOL.get(mode)
-            if tool and tool not in allowed_tools:
-                continue
-        if st.button(label, key=f"nav_{mode}", width='stretch'):
-            st.session_state.view_mode = mode
-            st.session_state.pop("_run_skill_name", None)
-            st.session_state.pop("_run_skill_description", None)
-            st.rerun()
+    with st.expander("🛠️ Quản trị & Nghiệp vụ", expanded=False):
+        btn_cols = st.columns(2)
+        for idx, (label, mode) in enumerate(admin_buttons):
+            # Nút Sản phẩm khoa học (journal_admin) luôn hiển thị cho tất cả người dùng đã đăng nhập
+            if mode == "journal_admin":
+                pass  # Luôn hiển thị
+            # Admin luôn thấy tất cả nút quản trị; các role khác lọc theo allowed_tools
+            elif ctx.role != "admin":
+                tool = MODE_TO_TOOL.get(mode)
+                if tool and tool not in allowed_tools:
+                    continue
+            col = btn_cols[idx % 2]
+            with col:
+                if st.button(label, key=f"nav_{mode}", use_container_width=True):
+                    st.session_state.view_mode = mode
+                    st.session_state.pop("_run_skill_name", None)
+                    st.session_state.pop("_run_skill_description", None)
+                    st.rerun()
 
 
 def _render_theme_toggle():
@@ -266,8 +297,8 @@ def render_sidebar(ctx: UserContext):
     # 5. CHAT BOX
     # =========================================================
     st.markdown('<div class="sb-section">', unsafe_allow_html=True)
-    st.markdown('<div class="sb-section-title">💬 Trợ lý AI</div>', unsafe_allow_html=True)
-    render_chat_section(ctx)
+    with st.expander("💬 Trợ lý AI (Chat)", expanded=False):
+        render_chat_section(ctx)
     st.markdown('</div>', unsafe_allow_html=True)
 
     # =========================================================

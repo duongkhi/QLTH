@@ -25,6 +25,7 @@ from storage import get_all_existing_profiles
 from ui.sidebar import render_sidebar
 from ui.institute_home import render_institute_home
 from ui.profile_ui import render_public_profile, render_settings_page
+from ui.profile_list import render_profile_list
 from ui.workspace_ui import render_workspace_module
 from ui.user_admin_ui import render_user_admin_page
 from ui.skill_ui import render_skill_page
@@ -38,6 +39,8 @@ from name_mapping import sync_name_mapping
 from ui.finance_module import render_finance_module
 from ui.journal_admin_ui import render_journal_admin_page
 from ui.knowledge_ui import render_knowledge_ui
+from ui.institute_admin_ui import render_institute_admin
+from ui.document_upload_ui import render_document_upload
 from tabs.salary import render_overview, render_notice
 
 
@@ -188,18 +191,26 @@ except Exception:
 
 # Nếu sidebar bị thu gọn thì cột sidebar rất nhỏ
 _is_collapsed = bool(st.session_state.get("sidebar_collapsed", False))
+# Trang giới thiệu IOP không hiển thị sidebar → vùng chính rộng tối đa
+_if_home = st.session_state.get("view_mode", "") == "institute_home"
 if _screen_w < 768:
     sb_ratio, main_ratio = 0.01, 0.99
 elif _is_collapsed:
     sb_ratio, main_ratio = 0.04, 0.96
+elif _if_home:
+    sb_ratio, main_ratio = 0.01, 0.99
 else:
-    sb_ratio, main_ratio = 0.25, 0.75
+    sb_ratio, main_ratio = 0.20, 0.80
 
 col_sb, col_main = st.columns([sb_ratio, main_ratio], gap="small")
 
 with col_sb:
-    if _screen_w >= 768:
+    mode = st.session_state.get("view_mode", "")
+    if mode != "institute_home" and _screen_w >= 768:
         render_sidebar(ctx)
+    elif mode == "institute_home":
+        # Trang giới thiệu IOP không hiển thị sidebar
+        st.empty()
     else:
         st.button("\u2630 Menu", key="btn_mobile_menu", width='stretch')
         st.caption("Chieu rong man hinh it hon 768px — sidebar duoc an de xem dung man chinh.")
@@ -299,7 +310,7 @@ with col_main:
     )
 
     if not is_logged_in and mode not in {
-        "institute_home", "public_profile", "journal_admin"
+        "institute_home", "public_profile", "profile_list", "journal_admin"
     }:
         mode = "institute_home"
         st.session_state.view_mode = "institute_home"
@@ -307,10 +318,13 @@ with col_main:
     # Kiểm tra quyền truy cập trang dựa trên allowed_tools của user
     # Role chỉ dùng hiển thị; phân quyền thực tế dùng allowed_tools (cài trong Admin UI)
     ALLOWED_FOR_ALL = {
-        "institute_home", "public_profile", "settings", "skill_run", "journal_admin"
+        "institute_home", "public_profile", "settings", "skill_run", "journal_admin",
+        "profile_list",
     }
 
     TOOL_TO_MODE = {
+        "institute_admin": "institute_admin",
+        "document_upload": "document_upload",
         "salary": "salary",
         "finance": "finance",
         "workspace": "workspace",
@@ -340,6 +354,8 @@ with col_main:
         render_institute_home(ctx)
     elif mode == "public_profile":
         render_public_profile(ctx, st.session_state.viewing_profile)
+    elif mode == "profile_list":
+        render_profile_list(ctx)
     elif mode == "settings":
         render_settings_page(ctx)
     elif mode == "profile":
@@ -390,3 +406,13 @@ with col_main:
         _render_skill_run_page(ctx)
     elif mode == "journal_admin":
         render_journal_admin_page(ctx)
+    elif mode == "institute_admin":
+        if ctx.role in ("admin", "manager"):
+            render_institute_admin(ctx)
+        else:
+            st.error("🚫 Chỉ Quản trị viên hoặc Quản lý mới có quyền truy cập trang này.")
+    elif mode == "document_upload":
+        if ctx.role in ("admin", "manager"):
+            render_document_upload(ctx)
+        else:
+            st.error("🚫 Chỉ Quản trị viên hoặc Quản lý mới có quyền truy cập trang này.")

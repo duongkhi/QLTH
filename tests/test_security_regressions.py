@@ -1,3 +1,4 @@
+# tests/test_security_regressions.py
 """Kiểm thử hồi quy bảo mật và quyền riêng tư, không dùng dịch vụ thật."""
 
 from unittest.mock import patch

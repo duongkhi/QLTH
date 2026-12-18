@@ -1,3 +1,4 @@
+# ui/auth_ui.py
 import streamlit as st
 
 from user_service import (

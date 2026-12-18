@@ -1658,6 +1658,13 @@ def _render_tab_products(ctx: UserContext):
     st.markdown("---")
 
     # ========================================================
+    # TẢI TÀI LIỆU (CV / MINH CHỨNG)
+    # ========================================================
+    with st.expander("📤 Tải tài liệu (CV / Minh chứng bài báo / Văn bằng SHTT / Sách)", expanded=False):
+        from ui.document_upload_ui import render_document_upload
+        render_document_upload(ctx)
+
+    # ========================================================
     # THÊM CÔNG BỐ KHOA HỌC MỚI
     # ========================================================
     _render_add_publication_form(ctx, data)

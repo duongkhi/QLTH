@@ -1,3 +1,4 @@
+# tests/test_chat_permissions.py
 """Kiểm thử phân quyền dữ liệu trong chat, toàn bộ dịch vụ đều được giả lập."""
 
 import json
